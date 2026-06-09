@@ -1,0 +1,5 @@
+function (ui, session = getDefaultReactiveDomain()) 
+{
+    res <- processDeps(ui, session)
+    session$sendModal("show", list(html = res$html, deps = res$deps))
+}

@@ -76,10 +76,26 @@ config_global <- list(
 
     # ── Interface ───────────────────────────────────────────────────────────
     header_title = "Mon App",
+
+    # Spec de thème sérialisable pour S3 (fallback si global.R ne définit pas theme).
+    # protegR2_make_theme() lit cette valeur et construit un bs_theme(version=5, ...).
+    # Dans global.R du projet, écraser avec un bs_theme() complet si souhaité :
+    #   config_global$protegR2$theme <- theme_avn()
+    # (les objets bs_theme contiennent des environnements R non sérialisables en RDS —
+    #  ils ne peuvent pas être stockés ici, uniquement injectés en mémoire dans global.R)
     theme = list(
       bootswatch = "darkly",
       primary    = "#3c8dbc"
     ),
+
+    # ── Toggle dark/light (optionnel) ───────────────────────────────────────
+    # FALSE (défaut) : aucun toggle, thème unique.
+    # TRUE           : toggle visible dans le header — bascule data-bs-theme sur <html>
+    #                  (dark ↔ light, instantané, sans rechargement CSS).
+    #                  La préférence est sauvegardée dans config_user$protegr2$dark_mode.
+    #                  Le thème doit porter les deux modes (ex: theme_avn() dans global.R).
+    light_dark = TRUE,
+
     ga_id = NULL,   # Google Analytics ID (ex: "G-XXXXXXXXXX"), NULL = désactivé
 
     # ── Sécurité ────────────────────────────────────────────────────────────
@@ -112,8 +128,18 @@ config_global <- list(
     # ── Backend config utilisateur ───────────────────────────────────────────
     # "none"     : pas de config par utilisateur (app simple, tous identiques sauf rôle)
     # "s3"       : config par utilisateur dans config_files/config_user/{username}.rds
-    # "postgres" : config par utilisateur dans la table protegr2.user_config (plus rapide)
+    # "postgres" : config par utilisateur dans la table protegr2.config_user (plus rapide)
     user_config_backend = "none",
+
+    # ── Permissions granulaires (optionnel) ──────────────────────────────────
+    # FALSE (défaut) : tous les utilisateurs ont le même accès, seuls les rôles
+    #                  protegR2 (user/admin/super_admin/dev) font la différence.
+    # TRUE           : permissions granulaires activées — chaque utilisateur peut
+    #                  avoir des accès différents à l'intérieur d'un même rôle.
+    #                  Requiert user_config_backend = "s3" ou "postgres".
+    #                  Requiert protegR2_permissions_init(registries = list(...))
+    #                  dans global.R du projet.
+    user_permissions = FALSE,
 
     # ── Connexion PostgreSQL (requis seulement si user_config_backend = "postgres") ──
     # db = list(

@@ -41,15 +41,23 @@ print("protegR2_ui")
 protegR2_ui <- function(config_global, style = "sidebar", idioma = TRUE) {
 
   # ── Thème bslib (Bootstrap 5) ───────────────────────────────────────────────
-  # bs_theme() centralise l'apparence de toute l'application.
-  # bootswatch : thème prédéfini (voir https://bootswatch.com pour les options)
-  # primary    : couleur principale (boutons, liens actifs, etc.)
-  # Les valeurs viennent de config_global si elles sont définies,
-  # sinon on utilise les valeurs par défaut avec %||% (opérateur "ou si NULL").
-  theme <- bs_theme(
-    bootswatch = config_global$protegR2$theme$bootswatch %||% "darkly",
-    primary    = config_global$protegR2$theme$primary    %||% "#3c8dbc"
-  )
+  # protegR2_make_theme() accepte trois formes :
+  #   NULL                         → thème par défaut (darkly + primary)
+  #   list(bootswatch, primary)    → converti en bs_theme(version = 5, ...)
+  #   bs_theme() déjà construit    → retourné tel quel
+  #
+  # Ici on charge toujours le thème sombre au démarrage (theme_dark ou theme).
+  # La préférence sauvegardée dans config_user$protegr2$dark_mode est restaurée
+  # dans protegR2_server() après login via session$setCurrentTheme().
+  #
+  # Si light_dark = FALSE (ou absent), theme_dark est NULL → protegR2_make_theme()
+  # utilise config_global$protegR2$theme comme fallback — comportement identique
+  # à avant l'ajout du toggle.
+  # protegR2_make_theme() accepte :
+  #   NULL              → fallback sur theme_avn() (thème par défaut du package)
+  #   bs_theme()        → retourné tel quel (ex: theme_avn() injecté dans global.R)
+  #   list(bootswatch)  → converti en bs_theme(version=5, ...) (rétro-compat S3)
+  theme <- protegR2_make_theme(config_global$protegR2$theme)
 
   # ── Google Analytics (optionnel) ─────────────────────────────────────────────
   # Si config_global$protegR2$ga_id est défini (ex. "G-XXXXXXXXXX"), on injecte
@@ -78,27 +86,24 @@ protegR2_ui <- function(config_global, style = "sidebar", idioma = TRUE) {
   # la UI pour intercepter les cookies du navigateur et les rendre accessibles
   # côté serveur via input$cookies. Indispensable pour l'auto-login.
   #
-  # tagList() remplace l'ancien page_fluid() comme conteneur externe.
-  # Pourquoi ce changement :
-  #   page_fluid() imposait un div.container-fluid autour du uiOutput("main_ui"),
-  #   ce qui créait un page_* imbriqué dans un autre page_* quand le template
-  #   retournait page_sidebar(), page_fillable(), etc. — layout cassé pour
-  #   les styles plein écran (fillable notamment).
-  #
   # tagList() est un conteneur neutre — il n'ajoute aucun div dans le DOM.
-  # Le theme (bs_theme) est une dépendance HTML : bslib l'injecte directement
-  # dans <head> qu'il soit dans un page_* ou un tagList(). Les templates
-  # gardent donc leur propre page_* au niveau racine, sans wrapper parasite.
+  # bootstrapLib(theme) injecte le CSS/JS Bootstrap dans <head> sans wrapper.
+  # Les templates (sidebar.R, navbar.R, etc.) contiennent chacun leur propre
+  # page_*() au niveau racine — aucun div.container-fluid parasite.
   #
-  # Les autres éléments d'infrastructure (useShinyjs, tags$head, sélecteur
-  # de langue) restent ici — ils n'ont pas leur place dans les templates.
+  # Pourquoi pas page_fluid(theme=) ici ?
+  #   page_fluid() ajouterait un div.container-fluid autour de uiOutput("main_ui"),
+  #   ce qui casserait les templates plein écran (page_fillable, page_sidebar…).
+  #
+  # Le toggle dark/light fonctionne par changement d'attribut HTML :
+  #   document.documentElement.setAttribute('data-bs-theme', 'dark'|'light')
+  # La feuille CSS Bootstrap est chargée UNE SEULE FOIS (theme_avn porte les deux
+  # modes) — aucun setCurrentTheme(), aucune réinjection CSS, aucun conflit modal.
 
   add_cookie_handlers(
     tagList(
-      # bootstrapLib() convertit le bs_theme en dépendances HTML (CSS/JS)
-      # injectables dans <head> sans imposer de structure de page.
-      # C'est ce que page_fluid(theme=) fait en interne — on l'appelle
-      # directement ici pour éviter le div.container-fluid qu'il ajouterait.
+      # bootstrapLib() convertit le bs_theme en dépendances HTML (CSS/JS Bootstrap 5)
+      # injectées dans <head> — sans div wrapper, sans hook Shiny.
       bootstrapLib(theme),
       useShinyjs(),   # active les fonctions JS (toggle, hide, show) — doit être appelé 1x dans ui
 
@@ -106,12 +111,30 @@ protegR2_ui <- function(config_global, style = "sidebar", idioma = TRUE) {
 
         ga_script, # Injection des scripts Google Analytics si configurés, ignoré si NULL
 
+        # ── Toggle dark/light : handler JS + mode initial ────────────────────
+        #
+        # Approche : un seul bs_theme (theme_avn) porte les deux modes via des
+        # règles CSS scopées [data-bs-theme='dark'] / [data-bs-theme='light'].
+        # Pour basculer, le serveur envoie 'set_data_bs_theme' et le handler JS
+        # pose l'attribut sur <html> — instantané, zéro rechargement CSS.
+        #
+        # Mode initial : "dark" posé immédiatement (script synchrone avant le
+        # premier paint) pour éviter un flash clair au démarrage. Le serveur le
+        # corrigera si l'utilisateur préfère le mode clair (restauration au login,
+        # voir observeEvent(user_auth()) dans protegR2_server).
+        tags$script(HTML("
+          // Mode initial avant le premier paint (évite le flash clair).
+          document.documentElement.setAttribute('data-bs-theme', 'dark');
+
+          // Handler appelé par session$sendCustomMessage('set_data_bs_theme', mode).
+          // On l'enregistre ici (niveau global de la page) et non dans un module
+          // pour qu'il soit disponible dès la connexion Shiny, avant tout rendu.
+          Shiny.addCustomMessageHandler('set_data_bs_theme', function(mode) {
+            document.documentElement.setAttribute('data-bs-theme', mode);
+          });
+        ")),
+
         # ── Handler de déconnexion forcée ────────────────────────────────────
-        # Ce handler JavaScript est déclenché depuis le serveur avec :
-        #   session$sendCustomMessage("forceDisconnect", list(message = "..."))
-        # Il affiche un message à l'utilisateur puis recharge la page,
-        # ce qui le renvoie à la page de login.
-        # Utilisé quand une session simultanée est détectée (autre appareil).
         tags$script(HTML("
           Shiny.addCustomMessageHandler('forceDisconnect', function(msg) {
             // SweetAlert2 est charge automatiquement par shinyWidgets.
@@ -216,7 +239,7 @@ utils::globalVariables(c(
 #' @importFrom bslib navset_pill_list navset_underline navset_tab navset_card_underline page_navbar page_fixed page_fillable
 #' @importFrom shiny observe observeEvent reactive renderUI req reactiveVal
 #'   invalidateLater reactiveValuesToList throttle actionButton icon tagList
-#'   isolate updateQueryString getQueryString
+#'   isolate updateQueryString getQueryString updateActionButton
 #' @importFrom shinyWidgets sendSweetAlert
 #' @importFrom dplyr filter pull
 #' @importFrom magrittr %>%
@@ -330,6 +353,34 @@ protegR2_server <- function(input, output, session, style = "sidebar", pool = NU
   session$userData$pool                   <- pool   # NULL si backend != "postgres"
   session$userData$timestamp_cookie_check <- reactiveVal(Sys.time())
   session$userData$timestamp_cookie_reset <- reactiveVal(Sys.time())
+
+  # ── Précomputation du thème bslib ──────────────────────────────────────────
+  # Fait une seule fois au démarrage de la session, stocké dans session$userData
+  # pour être accessible depuis les templates via page_*(theme = session$userData$theme_bs).
+  #
+  # Prépare le thème Bootstrap de la session — stocké dans session$userData
+  # pour que les templates (sidebar.R, navbar.R…) puissent l'injecter via
+  # page_*(theme = session$userData$theme_bs).
+  #
+  # Un seul thème (theme_avn ou celui défini dans global.R) porte les deux modes
+  # dark/light via data-bs-theme — plus besoin de theme_dark_bs / theme_light_bs.
+  #
+  # Les bs_theme() ne sont pas sérialisables (environnements R) → ils viennent
+  # toujours de global.R, jamais de S3.
+  session$userData$theme_bs <- protegR2_make_theme(config_global$protegR2$theme)
+
+  # Note : plus de apply_theme() ni de session$setCurrentTheme() dans ce fichier.
+  # La bascule dark/light se fait entièrement côté client via l'attribut
+  # data-bs-theme (voir handler JS dans protegR2_ui et sendCustomMessage ci-dessous).
+  # Avantage : aucune dépendance à session$currentTheme → aucun conflit avec
+  # les modals Bootstrap, aucun risque de "cannot change Bootstrap version".
+
+  # Flag de synchronisation pour le toggle dark/light.
+  # Rôle : empêcher le toggle observer de s'exécuter pendant le rendu initial
+  # de l'UI (quand input$dark_mode_toggle passe de NULL → "dark" à la connexion).
+  # Sans ce guard, le toggle écrase la préférence sauvegardée de l'utilisateur.
+  # Passe à TRUE une fois la restauration initiale du thème terminée (onFlushed).
+  session$userData$dark_mode_ready <- FALSE
 
   session$userData$idioma <- reactiveVal(config_global$protegR2$lang_default %||% "fr")
 
@@ -723,6 +774,27 @@ protegR2_server <- function(input, output, session, style = "sidebar", pool = NU
           )
         ),
 
+        # ── Toggle dark/light : PAS de version "fixed" ici (contrairement à logout) ──
+        #
+        # Pourquoi cette asymétrie avec le bouton logout juste au-dessus ?
+        #   logout est un actionButton = un simple compteur d'événements. En avoir
+        #   deux (fixe + header) avec le même inputId est sans danger : les deux
+        #   incrémentent input$logout, le serveur réagit pareil.
+        #
+        #   bslib::input_dark_mode() est un web component à ÉTAT BIDIRECTIONNEL :
+        #   il surveille data-bs-theme via un MutationObserver ET réécrit cet
+        #   attribut selon son propre état interne. Deux instances avec le même
+        #   inputId se BATTENT : cliquer l'une fait réécrire l'autre dans l'état
+        #   inverse → le thème bascule puis revient aussitôt, et deux écritures
+        #   backend de valeurs opposées sont émises. Inutilisable en double.
+        #
+        # Conséquence : le toggle est rendu UNE SEULE FOIS, dans le header du
+        # template (R/ du projet), à côté de lang_dropdown et logout. L'observer
+        # serveur ci-dessous écoute input$dark_mode_toggle quel que soit l'endroit
+        # où le widget est placé — protegR2_ui() n'a donc rien à rendre ici.
+        # Un template personnalisé qui veut le dark mode doit ajouter lui-même
+        # bslib::input_dark_mode(id = "dark_mode_toggle") à son header.
+
         # Layout complet retourné par le template R/ du projet.
         # Peut être navset_pill_list(), page_navbar(), page_fillable(), etc.
         .load_modules_UIs(session, tr)
@@ -756,6 +828,112 @@ protegR2_server <- function(input, output, session, style = "sidebar", pool = NU
       mode    = "push",
       session = session
     )
+  })
+
+
+  # ══════════════════════════════════════════════════════════════════════════
+  # ── Restauration du mode dark/light au login ──────────────────────════════
+  # ══════════════════════════════════════════════════════════════════════════
+  #
+  # Se déclenche quand user_auth() passe de NULL à une valeur (login manuel
+  # ou auto-login). ignoreNULL = TRUE garantit qu'il ne s'exécute pas au
+  # démarrage ni au logout.
+  #
+  # Pourquoi onFlushed() ?
+  #   observeEvent s'exécute AVANT renderUI dans un même flush. Le handler JS
+  #   'set_data_bs_theme' existe dès le chargement de la page (déclaré dans
+  #   protegR2_ui), donc on peut l'appeler immédiatement — mais on attend quand
+  #   même le flush pour que le template soit rendu et que le bouton toggle soit
+  #   present dans le DOM avant l'updateActionButton().
+  #
+  # Flux :
+  #   1. user_auth() change → observeEvent s'exécute
+  #   2. get_user_config() lit la préférence (avant onFlushed — évite une
+  #      lecture réseau dans le callback)
+  #   3. Shiny flush → renderUI rend le template (bouton toggle visible)
+  #   4. onFlushed → sendCustomMessage pose data-bs-theme + updateActionButton
+  #   5. dark_mode_ready = TRUE → le toggle observer est déverrouillé
+  observeEvent(session$userData$user_info$user_auth(), ignoreNULL = TRUE, {
+    req(isTRUE(config_global$protegR2$light_dark))
+
+    # Lire AVANT le onFlushed — lecture réseau (S3/postgres) à éviter dans le callback.
+    mode <- get_user_config(session)$protegr2$dark_mode %||% "dark"
+
+    session$onFlushed(function() {
+
+      # Poser data-bs-theme sur <html> — le CSS de theme_avn s'adapte instantanément,
+      # sans rechargement de feuille CSS ni setCurrentTheme().
+      session$sendCustomMessage("set_data_bs_theme", mode)
+
+      # Synchroniser l'icône du bouton toggle avec le mode restauré.
+      # Convention : l'icône représente l'ACTION à venir, pas l'état courant.
+      #   mode sombre → circle-half-stroke (« cliquer pour passer en clair »)
+      #   mode clair  → moon               (« cliquer pour passer en sombre »)
+      updateActionButton(
+        session, "dark_mode_toggle",
+        icon = if (mode == "dark") icon("circle-half-stroke") else icon("moon")
+      )
+
+      # Mémoriser le mode courant côté serveur — source de vérité pour le toggle.
+      session$userData$dark_mode_applied <- mode
+      # Libérer le toggle observer maintenant que la restauration est terminée.
+      session$userData$dark_mode_ready <- TRUE
+
+    }, once = TRUE)
+  })
+
+
+  # ══════════════════════════════════════════════════════════════════════════
+  # ── Bascule du mode dark/light au clic du toggle ─────────────────────────
+  # ══════════════════════════════════════════════════════════════════════════
+  #
+  # Le toggle est un simple actionButton : input$dark_mode_toggle est un COMPTEUR
+  # de clics (entier croissant), PAS la valeur "dark"/"light". Le mode courant
+  # est mémorisé dans session$userData$dark_mode_applied (source de vérité) ;
+  # chaque clic calcule simplement l'inverse.
+  #
+  # ignoreInit = TRUE : évite un clic fantôme au rendu initial du bouton.
+  # Pas besoin de onFlushed() : le template est déjà rendu quand l'utilisateur clique.
+  #
+  # Flux :
+  #   1. clic → input$dark_mode_toggle s'incrémente
+  #   2. on calcule le mode inverse du mode courant
+  #   3. sendCustomMessage pose data-bs-theme → CSS s'adapte instantanément
+  #   4. updateActionButton() bascule l'icône
+  #   5. la préférence est persistée dans config_user (S3 ou postgres)
+  observeEvent(input$dark_mode_toggle, ignoreInit = TRUE, {
+    # Guard : ne rien faire pendant la fenêtre de restauration au login.
+    # dark_mode_ready passe à TRUE à la fin du onFlushed (voir bloc ci-dessus).
+    req(isTRUE(session$userData$dark_mode_ready))
+    req(session$userData$user_info$user_auth())
+    req(isTRUE(config_global$protegR2$light_dark))
+
+    # Mode inverse de l'état courant. Défaut "dark" si jamais initialisé.
+    current <- session$userData$dark_mode_applied %||% "dark"
+    mode    <- if (current == "dark") "light" else "dark"
+    session$userData$dark_mode_applied <- mode
+
+    # Changer l'attribut data-bs-theme sur <html> — la feuille CSS theme_avn
+    # est déjà chargée et réagit instantanément. Aucun swap de fichier CSS,
+    # aucun conflit avec les modals, aucune limite de version Bootstrap.
+    session$sendCustomMessage("set_data_bs_theme", mode)
+
+    # Basculer l'icône : représente l'ACTION à venir, pas l'état courant.
+    #   mode dark  → circle-half-stroke (« cliquer pour passer en clair »)
+    #   mode light → moon               (« cliquer pour passer en sombre »)
+    updateActionButton(
+      session, "dark_mode_toggle",
+      icon = if (mode == "dark") icon("circle-half-stroke") else icon("moon")
+    )
+
+    # Persister la préférence dans config_user (seulement si backend configuré).
+    # Un clic = exactement un passage ici (compteur), donc une seule écriture.
+    if ((config_global$protegR2$user_config_backend %||% "none") %in% c("s3", "postgres")) {
+      cfg <- get_user_config(session) %||% list()
+      if (is.null(cfg$protegr2)) cfg$protegr2 <- list()
+      cfg$protegr2$dark_mode <- mode
+      set_user_config(cfg, session)
+    }
   })
 
 

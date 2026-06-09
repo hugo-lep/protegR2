@@ -77,8 +77,23 @@ config_global <- s3readRDS_HL(object = "config_files/config_global.rds")
 
 # ── Overrides locaux de config_global ─────────────────────────────────────
 # Ces lignes surchargent les valeurs lues depuis S3 sans modifier le fichier S3.
-# Pratique pour tester localement des options avant de les pousser sur S3.
 # Toutes sont optionnelles — commenter celles qui ne sont pas utiles.
+
+# ── Thème bs_theme complet (optionnel) ────────────────────────────────────
+# Un seul bs_theme portant les deux modes dark/light via data-bs-theme.
+# Sans cette ligne, protegR2 utilise theme_avn() comme thème par défaut.
+#
+# Pourquoi ici et pas dans config_global sur S3 ?
+#   Les objets bs_theme contiennent des environnements R internes —
+#   ils ne survivent pas à saveRDS() / loadRDS(). On les injecte dans
+#   config_global après le chargement S3, en mémoire uniquement.
+#
+# config_global$protegR2$theme <- theme_avn()   # thème par défaut du package
+#
+# Pour personnaliser : modifier R/theme_avn.R ou passer ton propre bs_theme() :
+# config_global$protegR2$theme <- bslib::bs_theme(version = 5, primary = "#...")
+#   |> bslib::bs_add_rules("[data-bs-theme='dark']  { --bs-body-bg: #222; }")
+#   |> bslib::bs_add_rules("[data-bs-theme='light'] { --bs-body-bg: #fff; }")
 
 # ── Test local : simuler un host restreint ─────────────────────────────────
 # Décommenter pour tester le contrôle d'accès dev_access en local (127.0.0.1).

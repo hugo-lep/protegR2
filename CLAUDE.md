@@ -66,9 +66,98 @@ Le stockage des données utilisateurs et des sessions se fait sur AWS S3 via le 
 | `dev` | Peut créer des `super_admin` + accès programmation complet |
 
 **Les permissions sont séparées des rôles et configurables :**
-- Les permissions (ce que chaque rôle peut voir/faire dans l'application) sont stockées dans `config_global.rds` sur S3
-- Elles sont ajustables par projet sans toucher au code
-- Cette séparation rôle/permission permet de faire évoluer les accès sans redéployer l'application
+- Les permissions (ce que chaque rôle peut voir/faire dans l'application) sont gérées via le système de permissions de protegR2 (voir section dédiée ci-dessous)
+- Elles sont assignées par utilisateur dans `config_user` (PostgreSQL) et ajustables par un admin sans redéployer
+- Cette séparation rôle/permission permet de faire évoluer les accès sans toucher au code
+
+---
+
+### Système de permissions
+
+protegR2 est le moteur générique des permissions pour tout projet utilisant protegR2 + PostgreSQL. Il est **complètement agnostique à l'application cliente** — il fournit les outils, l'application les configure.
+
+**Répartition des responsabilités :**
+| Qui | Quoi |
+|---|---|
+| `protegR2` | `build_user_permissions()`, `has_permission()`, `assert_permission()` |
+| Chaque package client | Son propre registre exporté (liste nommée de ses permissions) |
+| `global.R` du projet | Injecte les registres au démarrage via `protegR2_permissions_init()` |
+
+#### Structure de `config_user` en mémoire
+
+```r
+config_user$<package>$<module>$<permission>   # TRUE, FALSE, ou NULL
+
+# ex:
+config_user$monpackage$factures$can_approve   # TRUE  → accès accordé
+config_user$monpackage$rapports$can_export    # FALSE → accès refusé (explicitement désigné)
+config_user$monpackage$rapports$can_delete    # NULL  → jamais configuré (clé absente)
+```
+
+**Trois états, deux comportements :**
+
+| Valeur | Sémantique | Résultat `has_permission()` |
+|--------|------------|-----------------------------|
+| `TRUE`  | accès accordé par l'admin | `TRUE` |
+| `FALSE` | accès refusé par l'admin  | `FALSE` |
+| `NULL`  | jamais configuré (clé absente) | `FALSE` |
+
+`isTRUE()` gère les trois cas sans condition supplémentaire.
+
+**Pourquoi `FALSE` plutôt que supprimer la clé ?**
+En R, `liste$clé <- NULL` supprime la clé. Pour révoquer un accès, l'admin assigne
+`FALSE` — la clé reste présente dans `config_user`, ce qui permet à l'UI admin d'afficher
+tous les toggles avec leur état courant. `NULL` signifie "permission jamais touchée"
+(ex : nouvelle permission ajoutée au registre après la dernière configuration de l'utilisateur).
+
+Persisté côté PostgreSQL dans `protegr2.config_user` (colonne `config_user` JSONB), lu en R comme liste nommée.
+
+#### `has_permission()` — bypass dev
+
+```r
+has_permission <- function(config_user, package, module, permission, session) {
+  # Le rôle "dev" passe toujours — bypass immédiat sans lire config_user.
+  # Raison : quand une nouvelle permission est ajoutée au registre, personne
+  # ne l'a encore dans config_user. Le dev peut tester immédiatement ;
+  # les autres voient NULL jusqu'à assignation par un admin.
+  if (isTRUE(session$userData$user_info$valid_user()$role == "dev")) return(TRUE)
+  isTRUE(config_user[[package]][[module]][[permission]])
+}
+```
+
+Le rôle vient de `session$userData$user_info$valid_user()$role` — déjà disponible dans protegR2, **ne pas le dupliquer dans `config_user`**.
+
+#### Registre par package — source de vérité
+
+Chaque package client exporte une liste nommée de toutes ses permissions :
+
+```r
+# Dans le package client (ex. mbhlcore)
+monpackage_permissions <- list(
+  factures = list(
+    can_approve = "Approuver une facture",
+    can_delete  = "Supprimer une facture"
+  ),
+  rapports = list(
+    can_export = "Exporter en PDF/Excel"
+  )
+)
+```
+
+**Règle : ajouter la permission au registre AVANT de l'utiliser dans le code.** Le registre génère dynamiquement les toggles de l'UI admin.
+
+#### Initialisation dans `global.R` du projet
+
+```r
+protegR2_permissions_init(
+  registries = list(
+    monpackage = monpackage::monpackage_permissions,
+    autrepackage = autrepackage::autrepackage_permissions
+  )
+)
+```
+
+> `protegR2_permissions_init()` est le nom à définir — pas `protegR2_init()` qui est déjà utilisé pour autre chose.
 
 ### Layouts supportés
 Le package doit s'adapter à plusieurs types de pages bslib, sans imposer une structure :

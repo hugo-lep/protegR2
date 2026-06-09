@@ -55,11 +55,17 @@ protegr2_layout_controls <- function(gear = TRUE) {
   # (header flexbox, navbar, bas du sidebar), on les masque ici pour éviter
   # qu'ils se superposent au contenu.
   #
+  # Note : il n'y a PAS de .protegr2-darkmode-fixed à masquer. Contrairement à
+  # logout/langue, le toggle dark/light n'a pas de version fixe — c'est un web
+  # component à état bidirectionnel (input_dark_mode) qui ne tolère pas deux
+  # instances avec le même inputId. Il est rendu une seule fois, directement
+  # dans le header du template. Voir le commentaire dans protegR2_ui().
+  #
   # !important est requis car les styles inline de ces éléments ont une
   # priorité CSS élevée.
   hide_fixed <- tags$style(HTML("
-    .protegr2-logout-fixed { display: none !important; }
-    .protegr2-idioma-fixed  { display: none !important; }
+    .protegr2-logout-fixed   { display: none !important; }
+    .protegr2-idioma-fixed   { display: none !important; }
   "))
 
   # ── Bouton engrenage flottant (optionnel) ─────────────────────────────────
@@ -91,6 +97,38 @@ protegr2_layout_controls <- function(gear = TRUE) {
   # tagList() accepte NULL silencieusement — si gear = FALSE, gear_button est
   # NULL et tagList() l'ignore proprement. Pas besoin de if/else ici.
   tagList(hide_fixed, gear_button)
+}
+
+
+# ── Fonction interne : convertir une spec de thème en bs_theme() ──────────────
+#
+# Accepte trois formes de theme_spec :
+#   bs_theme() déjà construit    → retourné tel quel (cas nominal : theme_avn())
+#   list(bootswatch, primary)    → converti en bs_theme(version=5, ...) (rétro-compat S3)
+#   NULL                         → fallback sur theme_avn() (thème par défaut du package)
+#
+# Pas de bloc Roxygen (#') — fonction interne sans @export.
+# Les imports sont déjà déclarés via les fonctions exportées du package.
+protegR2_make_theme <- function(theme_spec = NULL) {
+
+  # Cas 1 : bs_theme() déjà construit (ex: theme_avn() injecté dans global.R).
+  # Retour immédiat — c'est le chemin nominal depuis la migration multi-modes.
+  if (inherits(theme_spec, "bs_theme")) return(theme_spec)
+
+  # Cas 2 : liste list(bootswatch = "...", primary = "...").
+  # Rétro-compatibilité : les anciens projets qui stockaient une spec simple sur S3
+  # (avant theme_avn) continuent de fonctionner. Produit un thème mono-mode.
+  if (is.list(theme_spec) && !is.null(theme_spec$bootswatch)) {
+    return(bslib::bs_theme(
+      version    = 5,
+      bootswatch = theme_spec$bootswatch,
+      primary    = theme_spec$primary %||% "#3c8dbc"
+    ))
+  }
+
+  # Cas 3 : NULL ou valeur inattendue → thème par défaut du package.
+  # theme_avn() est défini dans R/theme_avn.R — toujours disponible après load_all().
+  theme_avn()
 }
 
 

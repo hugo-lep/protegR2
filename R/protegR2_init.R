@@ -380,3 +380,24 @@ protegR2_init_config_global <- function(name, value) {
 
   message(paste0("global_config$", name, " = ", value, " a ete ajoute."))
 }
+
+update_config_global_s3 <- function(package_name, data, s3_config) {
+
+  # Lire config_global existant sur S3
+  config_global <- s3readRDS_HL(
+    object = "config_files/config_global.rds"
+  )
+
+  # Ajouter ou remplacer la section du package
+  # Si config_global$logpages existe déjà, ses données sont remplacées
+  # Si elle n'existe pas, elle est créée
+  config_global[[package_name]] <- data
+
+  # Réécrire sur S3
+  s3saveRDS_HL(
+    value         = config_global,
+    object_name   = "config_files/config_global.rds"
+  )
+
+  invisible(config_global)
+}

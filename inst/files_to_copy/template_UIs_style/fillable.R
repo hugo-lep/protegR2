@@ -53,6 +53,7 @@ protegR2_load_modules_UIs <- function(session, tr) {
   tagList(
     layout_controls,
     page_fillable(
+      theme = session$userData$theme_bs,
       header,
       mod_fillable_ui("fillable_demo")
     )
