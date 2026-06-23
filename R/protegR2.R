@@ -607,18 +607,34 @@ protegR2_server <- function(input, output, session, style = "sidebar", pool = NU
     session$user <- input$username
     sessions[[session$token]] <- list(session = session, valid_user_df = valid_user_df)
 
-    # Suppression des anciens tokens S3 de cet utilisateur.
-    # Effet : invalide toutes ses sessions précédentes (autre appareil/navigateur).
-    # C'est le mécanisme "Option B" de détection de session simultanée :
-    # la session précédente découvrira au prochain cycle (45s) que son token
-    # n'existe plus sur S3 et se déconnectera automatiquement.
-    cookie_validator_delete(input$username, session)
+    # ── Ordre CRITIQUE : créer le nouveau token AVANT d'invalider les anciens ──
+    # On crée d'abord la nouvelle session, puis on supprime les précédentes en
+    # épargnant explicitement le token tout juste créé (except = token_value).
+    #
+    # Pourquoi cet ordre (correction race condition au login concurrent) ?
+    # L'ordre inverse (supprimer puis créer) ouvrait une fenêtre où l'utilisateur
+    # n'avait AUCUNE session valide :
+    #   - si le check périodique (~45s) d'une autre de ses sessions tombait dans
+    #     cette fenêtre → déconnexion accidentelle ;
+    #   - si perform_login() plantait après la suppression → utilisateur verrouillé
+    #     sans aucun token.
+    # En créant d'abord, il y a toujours au moins une session valide à tout instant.
 
     # perform_login() centralise :
     #   - La mise à jour de session$userData$user_info (valid_user, token, role)
-    #   - La création du fichier de session sur S3
+    #   - La création du fichier de session (S3 / postgres / local)
     #   - L'enregistrement du cookie dans le navigateur
     perform_login(valid_user, token_value, input, session)
+
+    # Suppression des anciens tokens de cet utilisateur, SAUF celui qu'on vient
+    # de créer (except = token_value).
+    # Effet : invalide ses sessions précédentes (autre appareil/navigateur).
+    # C'est le mécanisme "Option B" de détection de session simultanée :
+    # la session précédente découvrira au prochain cycle (45s) que son token
+    # n'existe plus et se déconnectera automatiquement.
+    # `except` est INDISPENSABLE ici : sur S3, perform_login() a déjà écrit
+    # session/{token_value}.rds, que ce scan retrouverait et supprimerait sans lui.
+    cookie_validator_delete(input$username, session, except = token_value)
 
     # ── user_auth() : le déclencheur de la bascule login → app ────────────
     # C'est LA ligne qui fait disparaître la page de login et afficher l'app.

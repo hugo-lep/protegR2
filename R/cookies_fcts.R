@@ -279,6 +279,12 @@ utils::globalVariables(c("fichier"))
 #'
 #' @param users Vecteur de noms d'utilisateurs dont on veut supprimer les sessions
 #' @param session variable de la session shiny
+#' @param except Token de session à NE PAS supprimer (défaut NULL). Sert au login :
+#'   on crée le nouveau token AVANT d'invalider les anciens, puis on appelle cette
+#'   fonction avec `except = nouveau_token` pour épargner la session fraîchement
+#'   créée. Évite la fenêtre où l'utilisateur n'a aucune session valide (race
+#'   condition au login concurrent). Quand NULL, toutes les sessions des `users`
+#'   sont supprimées (cas admin : déconnecter un autre utilisateur).
 #'
 #' @importFrom purrr map_dfr walk
 #' @importFrom dplyr pull bind_rows filter mutate
@@ -287,7 +293,7 @@ utils::globalVariables(c("fichier"))
 #' @importFrom rlang %||%
 #'
 #' @noRd
-cookie_validator_delete <- function(users, session) {
+cookie_validator_delete <- function(users, session, except = NULL) {
 
   backend <- session$userData$config_global$protegR2$user_config_backend %||% "none"
   pool    <- session$userData$pool
@@ -296,11 +302,22 @@ cookie_validator_delete <- function(users, session) {
 
     # ── Suppression dans protegr2.sessions ────────────────────────────────
     # Un DELETE par utilisateur — simple et lisible.
+    # `except` : on ajoute `AND token_value <> $2` pour épargner le token courant.
+    # SQL construit conditionnellement (plutôt qu'un `token_value <> $2` avec $2
+    # potentiellement NULL) car en SQL `token_value <> NULL` vaut NULL → la ligne
+    # ne serait JAMAIS supprimée. On évite ce piège avec deux requêtes distinctes.
     for (u in users) {
-      DBI::dbExecute(pool,
-        "DELETE FROM protegr2.sessions WHERE username = $1",
-        list(u)
-      )
+      if (is.null(except)) {
+        DBI::dbExecute(pool,
+          "DELETE FROM protegr2.sessions WHERE username = $1",
+          list(u)
+        )
+      } else {
+        DBI::dbExecute(pool,
+          "DELETE FROM protegr2.sessions WHERE username = $1 AND token_value <> $2",
+          list(u, except)
+        )
+      }
     }
     message("Session(s) supprimées dans postgres pour : ", paste(users, collapse = ", "))
 
@@ -308,8 +325,11 @@ cookie_validator_delete <- function(users, session) {
 
     # ── Suppression en mémoire ─────────────────────────────────────────────
     # Parcourt .local_sessions et supprime les tokens appartenant aux users.
+    # `next` sur `except` : la clé de l'env EST le token, donc on saute
+    # directement la session à épargner.
     all_tokens <- ls(.local_sessions)
     for (tok in all_tokens) {
+      if (!is.null(except) && identical(tok, except)) next
       if (.local_sessions[[tok]]$username %in% users) {
         rm(list = tok, envir = .local_sessions)
       }
@@ -329,6 +349,21 @@ cookie_validator_delete <- function(users, session) {
         bind_rows() %>%
         filter(username %in% users) %>%
         pull(fichier)
+
+      # `except` : retirer le fichier du token courant de la liste à supprimer.
+      # Indispensable depuis l'inversion de l'ordre au login (perform_login crée
+      # déjà session/{token}.rds AVANT cet appel — sans cette exclusion, on
+      # supprimerait la session qu'on vient de créer).
+      #
+      # endsWith() plutôt que match exact : les clés renvoyées par s3list_HL()
+      # peuvent être préfixées par le main folder (ex. "monapp/session/{token}.rds"),
+      # alors qu'on ne connaît ici que le suffixe "session/{token}.rds". Le token
+      # étant un UUID unique, ce suffixe identifie le fichier sans ambiguïté,
+      # que la clé soit préfixée ou non.
+      if (!is.null(except)) {
+        except_suffix <- paste0("session/", except, ".rds")
+        files_to_delete <- files_to_delete[!endsWith(files_to_delete, except_suffix)]
+      }
 
       files_to_delete %>% walk(s3delete_HL, main_folder = FALSE)
       message("Cookie validator(s) S3 supprimé(s)")
