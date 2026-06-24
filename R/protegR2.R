@@ -633,8 +633,14 @@ protegR2_server <- function(input, output, session, style = "sidebar", pool = NU
     # la session précédente découvrira au prochain cycle (45s) que son token
     # n'existe plus et se déconnectera automatiquement.
     # `except` est INDISPENSABLE ici : sur S3, perform_login() a déjà écrit
-    # session/{token_value}.rds, que ce scan retrouverait et supprimerait sans lui.
-    cookie_validator_delete(input$username, session, except = token_value)
+    # session/{userID}__{token_value}.rds, que ce scan retrouverait et
+    # supprimerait sans lui.
+    # `user_ids` : permet la suppression S3 ciblée par préfixe (correction 0.2).
+    cookie_validator_delete(
+      input$username, session,
+      except   = token_value,
+      user_ids = valid_user$userID
+    )
 
     # ── user_auth() : le déclencheur de la bascule login → app ────────────
     # C'est LA ligne qui fait disparaître la page de login et afficher l'app.
@@ -1012,7 +1018,9 @@ protegR2_server <- function(input, output, session, style = "sidebar", pool = NU
       exists(token_value, envir = .local_sessions) &&
         .local_sessions[[token_value]]$expiration > now
     } else {
-      file_path <- paste0("session/", token_value, ".rds")
+      # Chemin S3 reconstruit avec l'userID (fichiers session/{userID}__{token}.rds).
+      user_id   <- session$userData$user_info$valid_user()$userID
+      file_path <- paste0("session/", user_id, "__", token_value, ".rds")
       s3exist_HL(object = file_path) &&
         s3readRDS_HL(object = file_path) %>% pull(expiration) >= now
     }
@@ -1097,7 +1105,9 @@ protegR2_server <- function(input, output, session, style = "sidebar", pool = NU
       exists(token_value, envir = .local_sessions) &&
         .local_sessions[[token_value]]$expiration > Sys.time()
     } else {
-      file_path <- paste0("session/", token_value, ".rds")
+      # Chemin S3 reconstruit avec l'userID (fichiers session/{userID}__{token}.rds).
+      user_id   <- session$userData$user_info$valid_user()$userID
+      file_path <- paste0("session/", user_id, "__", token_value, ".rds")
       s3exist_HL(object = file_path)
     }
 

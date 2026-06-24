@@ -425,7 +425,12 @@ mod_config_server <- function(id,
                              new_hash = password_store(input$password3))
 
 
-      cookie_validator_delete(input$select_user, session)
+      # user_ids : permet l'invalidation S3 ciblée par préfixe (correction 0.2).
+      # selected_user() est la ligne complète du user (inclut userID).
+      cookie_validator_delete(
+        input$select_user, session,
+        user_ids = selected_user() %>% pull(userID)
+      )
 
       # Réinitialisation des champs avec map
       password_ids <- c("password3", "password4", "previous_password")
@@ -669,7 +674,14 @@ mod_config_server <- function(id,
     })
 
     observeEvent(input$delete_selected_cookie_validator, {
-      s3delete_HL(object = paste0("session/", input$token_selection, ".rds"))
+      # Fichiers nommés session/{userID}__{token}.rds (correction 0.2) : on ne
+      # peut plus reconstruire le chemin depuis le seul token. On retrouve la
+      # clé réelle par suffixe (tolère aussi l'ancien format session/{token}.rds).
+      objets <- s3list_HL(prefix = "session/")
+      keys   <- vapply(objets, function(x) x[["Key"]], character(1))
+      cible  <- keys[endsWith(keys, paste0("__", input$token_selection, ".rds")) |
+                     endsWith(keys, paste0("session/", input$token_selection, ".rds"))]
+      if (length(cible) > 0) purrr::walk(cible, s3delete_HL, main_folder = FALSE)
     })
 
     cookie_validators <- eventReactive(input$check_cookie_validator, {
@@ -723,16 +735,17 @@ mod_config_server <- function(id,
 
       print(valid_users)
 
-      # effacer tous les cookies validators sauf celui de l'utilisateur qui appuie sur le bouton
-      objs <- s3list_HL(prefix = "session/")
-      files <- sapply(objs, function(x) x[["Key"]])
-      files <- tibble(files = files) %>%
-        mutate(token = sub(".*/([^/]+)\\.rds$", "\\1", files)) %>%
-        filter(token != session$userData$user_info$token_value) %>%
-        pull(files)
+      # effacer tous les cookies validators sauf celui de l'utilisateur qui appuie
+      # sur le bouton. Suppression par clé S3 RÉELLE (s3list), jamais par chemin
+      # reconstruit : les fichiers sont nommés session/{userID}__{token}.rds (0.2).
+      # On exclut la session courante par suffixe "__{mon_token}.rds" (le token,
+      # UUID unique, identifie sans ambiguïté ; insensible au préfixe main folder).
+      objs      <- s3list_HL(prefix = "session/")
+      keys      <- vapply(objs, function(x) x[["Key"]], character(1))
+      mon_token <- session$userData$user_info$token_value
+      a_supprimer <- keys[!endsWith(keys, paste0("__", mon_token, ".rds"))]
 
-      walk(s3delete_HL,
-           str_c("session/",files))
+      if (length(a_supprimer) > 0) purrr::walk(a_supprimer, s3delete_HL, main_folder = FALSE)
 
       for (tok in ls(sessions)) {
         if (tok != session$token) {

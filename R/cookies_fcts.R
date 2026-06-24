@@ -13,6 +13,52 @@
 # ══════════════════════════════════════════════════════════════════════════════
 
 
+# ══════════════════════════════════════════════════════════════════════════════
+# Format du cookie : "{userID}__{token}"
+# ══════════════════════════════════════════════════════════════════════════════
+#
+# Le cookie encode l'userID ET le token, séparés par "__".
+#
+# Pourquoi l'userID dans le cookie ?
+#   Sur S3, le fichier de session est nommé session/{userID}__{token}.rds. Cela
+#   permet d'invalider les sessions d'un utilisateur via s3list(prefix=
+#   "session/{userID}__") — sans lire le contenu de chaque fichier (scan O(n)
+#   évité au login/logout). Mais au refresh (auto-login), on ne dispose que du
+#   cookie : il doit donc porter l'userID pour reconstruire le chemin du fichier.
+#
+# ⚠️ SÉCURITÉ — l'userID est un LOCALISATEUR, jamais une AUTORITÉ.
+#   Le cookie est modifiable côté client. L'userID ne sert qu'à TROUVER le
+#   fichier de session ; le rôle et l'identité viennent toujours du fichier
+#   côté serveur (et de users_auth.rds), jamais du cookie. Un userID falsifié
+#   ne fait que pointer vers un fichier inexistant → échec. Le token (UUID,
+#   122 bits, sans "__") reste le seul secret d'authentification.
+#
+# Pourquoi userID et non username ? L'userID est immuable (un renommage
+# d'utilisateur n'orpheline pas ses sessions) et sans caractères problématiques
+# pour une clé S3 ou pour le délimiteur "__".
+
+#' Construit la valeur du cookie à partir de l'userID et du token
+#' @noRd
+make_cookie_value <- function(user_id, token) {
+  paste0(user_id, "__", token)
+}
+
+#' Décompose la valeur du cookie en userID + token
+#'
+#' Retourne NULL si le cookie est absent, vide, ou à l'ancien format (token
+#' seul, sans "__") — ce dernier cas force un re-login propre (migration
+#' gracieuse vers le nouveau format). Le token étant un UUID sans "__", le
+#' split sur "__" donne toujours exactement 2 parties pour un cookie valide.
+#'
+#' @noRd
+parse_cookie_value <- function(raw) {
+  if (is.null(raw) || !nzchar(raw)) return(NULL)
+  parts <- strsplit(raw, "__", fixed = TRUE)[[1]]
+  if (length(parts) != 2L) return(NULL)
+  list(user_id = parts[[1]], token = parts[[2]])
+}
+
+
 #' Enregistrer la session côté serveur et poser le cookie navigateur
 #'
 #' @param input input de la session shiny
@@ -31,6 +77,7 @@ cookie_set_user <- function(input, session) {
   token_value          <- session$userData$user_info$token_value
   session_timeout_mins <- session$userData$user_info$valid_user()$inactivity_delay
   username             <- session$userData$user_info$valid_user()$username
+  user_id              <- session$userData$user_info$valid_user()$userID
   cookie_name          <- session$userData$config_global$protegR2$cookie_name
   backend              <- session$userData$config_global$protegR2$user_config_backend %||% "none"
   pool                 <- session$userData$pool
@@ -68,9 +115,12 @@ cookie_set_user <- function(input, session) {
   } else {
 
     # ── Enregistrement sur S3 ──────────────────────────────────────────────
-    # Fichier de session : token, expiration, fingerprint, username.
+    # Fichier de session : userID, token, expiration, fingerprint, username.
     # Le hash du mot de passe n'est JAMAIS stocké ici.
+    # Nom du fichier : session/{userID}__{token}.rds — l'userID dans le nom
+    # permet l'invalidation ciblée par préfixe (voir cookie_validator_delete).
     data_to_save_S3 <- tibble(
+      userID       = user_id,
       token_value  = token_value,
       expiration   = expiration,
       finger_print = finger_print$fingerprint,
@@ -78,18 +128,19 @@ cookie_set_user <- function(input, session) {
     )
     s3saveRDS_HL(
       value       = data_to_save_S3,
-      object_name = paste0("session/", token_value, ".rds")
+      object_name = paste0("session/", user_id, "__", token_value, ".rds")
     )
     message("Fichier de session sauvegardé sur S3")
   }
 
   # ── Cookie navigateur ──────────────────────────────────────────────────────
   # Toujours posé peu importe le backend.
-  # Contient uniquement le token (UUID). Expiration alignée sur la session.
+  # Contient "{userID}__{token}" (voir make_cookie_value). L'userID localise le
+  # fichier S3 ; le token reste le secret. Expiration alignée sur la session.
   # Ex : 30 min → 30 / 1440 ≈ 0.021 jour.
   set_cookie(
     cookie_name  = cookie_name,
-    cookie_value = token_value,
+    cookie_value = make_cookie_value(user_id, token_value),
     expiration   = session_timeout_mins / (60 * 24)
   )
   message("Cookie navigateur enregistré")
@@ -125,8 +176,11 @@ cookie_activity_timestamp <- function(just_logged_out, input, session) {
 
     now <- Sys.time()
     session$userData$timestamp_activity(now)
+    # Chemin S3 avec userID (session/{userID}__{token}.rds, correction 0.2).
+    # NB : fonction non appelée, mise en cohérence pour éviter un piège si réactivée.
+    user_id       <- session$userData$user_info$valid_user()$userID
     session_token <- session$userData$user_info$token_value
-    file_path <- paste0("session/", session_token, ".rds")
+    file_path <- paste0("session/", user_id, "__", session_token, ".rds")
 
     if (!s3exist_HL(object = file_path)) {
       just_logged_out(TRUE)
@@ -161,10 +215,17 @@ utils::globalVariables(c("finger_print"))
 #' @noRd
 cookie_auto_login <- function(input, session) {
 
-  cookie_token <- cookies::get_cookie(session$userData$config_global$protegR2$cookie_name)
+  cookie_raw <- cookies::get_cookie(session$userData$config_global$protegR2$cookie_name)
 
   # Pas de cookie → rien à faire
-  if (is.null(cookie_token)) return(NULL)
+  if (is.null(cookie_raw)) return(NULL)
+
+  # Décomposition "{userID}__{token}". NULL si cookie à l'ancien format
+  # (token seul) ou malformé → on abandonne l'auto-login → re-login manuel.
+  parsed <- parse_cookie_value(cookie_raw)
+  if (is.null(parsed)) return(NULL)
+  cookie_user_id <- parsed$user_id
+  cookie_token   <- parsed$token
 
   finger_print_var <- get_fingerprint(input)
   backend          <- session$userData$config_global$protegR2$user_config_backend %||% "none"
@@ -228,7 +289,8 @@ cookie_auto_login <- function(input, session) {
     # s3exist_HL est protégé par un tryCatch : sans ça, une erreur réseau ici
     # remontait jusqu'à l'observer Shiny et pouvait crasher la session.
 
-    file_path <- paste0("session/", cookie_token, ".rds")
+    # Chemin reconstruit depuis l'userID + le token du cookie.
+    file_path <- paste0("session/", cookie_user_id, "__", cookie_token, ".rds")
 
     # ── Étape 1 : vérifier l'existence du fichier de session ────────────────
     file_exists <- tryCatch(
@@ -285,6 +347,13 @@ utils::globalVariables(c("fichier"))
 #'   créée. Évite la fenêtre où l'utilisateur n'a aucune session valide (race
 #'   condition au login concurrent). Quand NULL, toutes les sessions des `users`
 #'   sont supprimées (cas admin : déconnecter un autre utilisateur).
+#' @param user_ids Vecteur d'userID correspondant aux `users` (défaut NULL).
+#'   Utilisé UNIQUEMENT par le backend S3 : les fichiers étant nommés
+#'   session/{userID}__{token}.rds, on supprime via s3list(prefix=
+#'   "session/{userID}__") — sans lire le contenu d'aucun fichier (O(k) au lieu
+#'   du scan O(n) qui lisait toutes les sessions). postgres/local ignorent ce
+#'   paramètre (ils indexent déjà par username/token). Si NULL côté S3, on
+#'   retombe sur l'ancien scan complet (chemin défensif, normalement non emprunté).
 #'
 #' @importFrom purrr map_dfr walk
 #' @importFrom dplyr pull bind_rows filter mutate
@@ -293,7 +362,7 @@ utils::globalVariables(c("fichier"))
 #' @importFrom rlang %||%
 #'
 #' @noRd
-cookie_validator_delete <- function(users, session, except = NULL) {
+cookie_validator_delete <- function(users, session, except = NULL, user_ids = NULL) {
 
   backend <- session$userData$config_global$protegR2$user_config_backend %||% "none"
   pool    <- session$userData$pool
@@ -336,9 +405,38 @@ cookie_validator_delete <- function(users, session, except = NULL) {
     }
     message("Session(s) locales supprimées pour : ", paste(users, collapse = ", "))
 
+  } else if (!is.null(user_ids)) {
+
+    # ── Suppression sur S3 — chemin ciblé par userID (le cas normal) ───────
+    # C'est la correction 0.2 : au lieu de lister TOUTES les sessions et de lire
+    # le contenu de chaque fichier pour trouver celles du user (scan O(n)), on
+    # liste directement par préfixe session/{userID}__ → seules les clés de cet
+    # utilisateur reviennent, SANS lecture de contenu. La clé S3 elle-même
+    # (renvoyée par s3list) est passée à s3delete_HL — pas de reconstruction de
+    # chemin, donc robuste à un éventuel préfixe main folder.
+    for (uid in user_ids) {
+      objets <- s3list_HL(prefix = paste0("session/", uid, "__"))
+      keys   <- vapply(objets, function(x) x[["Key"]], character(1))
+
+      # `except` : épargner le token courant (session/{uid}__{except}.rds).
+      # endsWith sur "__{except}.rds" : insensible à un préfixe main folder, et
+      # le token étant un UUID unique, le suffixe identifie le fichier sans
+      # ambiguïté. Indispensable depuis l'inversion d'ordre au login (0.4) :
+      # perform_login a déjà écrit la nouvelle session avant cet appel.
+      if (!is.null(except) && length(keys) > 0) {
+        keys <- keys[!endsWith(keys, paste0("__", except, ".rds"))]
+      }
+
+      if (length(keys) > 0) keys %>% walk(s3delete_HL, main_folder = FALSE)
+    }
+    message("Session(s) S3 supprimées pour userID : ", paste(user_ids, collapse = ", "))
+
   } else {
 
-    # ── Suppression sur S3 ────────────────────────────────────────────────
+    # ── Suppression sur S3 — chemin défensif sans userID (scan O(n)) ───────
+    # Atteint seulement si un appelant n'a pas fourni user_ids. Conserve
+    # l'ancien comportement (lecture de chaque fichier) pour ne jamais laisser
+    # des sessions non invalidées — au prix de la performance.
     objets   <- s3list_HL(prefix = "session/")
     fichiers <- sapply(objets, function(x) x[["Key"]])
 
@@ -350,23 +448,12 @@ cookie_validator_delete <- function(users, session, except = NULL) {
         filter(username %in% users) %>%
         pull(fichier)
 
-      # `except` : retirer le fichier du token courant de la liste à supprimer.
-      # Indispensable depuis l'inversion de l'ordre au login (perform_login crée
-      # déjà session/{token}.rds AVANT cet appel — sans cette exclusion, on
-      # supprimerait la session qu'on vient de créer).
-      #
-      # endsWith() plutôt que match exact : les clés renvoyées par s3list_HL()
-      # peuvent être préfixées par le main folder (ex. "monapp/session/{token}.rds"),
-      # alors qu'on ne connaît ici que le suffixe "session/{token}.rds". Le token
-      # étant un UUID unique, ce suffixe identifie le fichier sans ambiguïté,
-      # que la clé soit préfixée ou non.
       if (!is.null(except)) {
-        except_suffix <- paste0("session/", except, ".rds")
-        files_to_delete <- files_to_delete[!endsWith(files_to_delete, except_suffix)]
+        files_to_delete <- files_to_delete[!endsWith(files_to_delete, paste0("__", except, ".rds"))]
       }
 
       files_to_delete %>% walk(s3delete_HL, main_folder = FALSE)
-      message("Cookie validator(s) S3 supprimé(s)")
+      message("Cookie validator(s) S3 supprimé(s) — scan complet")
     }
   }
 }

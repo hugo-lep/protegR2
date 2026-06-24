@@ -34,8 +34,8 @@ utils::globalVariables(c(
 #' @param session Variable de la session shiny
 #'
 #' @importFrom s3db s3list_HL s3readRDS_HL s3delete_HL
-#' @importFrom dplyr pull filter bind_rows
-#' @importFrom purrr map map_chr walk
+#' @importFrom dplyr pull filter bind_rows mutate
+#' @importFrom purrr map map_chr map_dfr walk
 #' @importFrom stringr str_c
 #' @importFrom magrittr %>%
 #' @importFrom DBI dbExecute
@@ -78,21 +78,32 @@ perform_logout <- function(session) {
 
   } else {
 
-    token_on_s3 <- s3list_HL(prefix = "session/") %>%
-      map_chr("Key", .default = NA_character_) %>%
-      as.vector()
+    # Liste toutes les sessions S3 puis lit leur contenu — nécessaire car
+    # l'expiration n'est connue qu'en lisant le fichier (nettoyage des sessions
+    # expirées, toutes confondues = portée 0.3, coût O(n) inchangé).
+    #
+    # On supprime par la CLÉ RÉELLE renvoyée par s3list (champ .key), jamais par
+    # un chemin reconstruit depuis le token : les fichiers sont désormais nommés
+    # session/{userID}__{token}.rds (correction 0.2), et la clé réelle gère aussi
+    # un éventuel préfixe main folder. On identifie par le CONTENU (token_value,
+    # expiration), donc le format du nom de fichier n'a aucune importance ici.
+    objets <- s3list_HL(prefix = "session/")
+    keys   <- vapply(objets, function(x) x[["Key"]], character(1))
 
-    token_on_s3_value <- token_on_s3 %>%
-      map(s3readRDS_HL, main_folder = FALSE) %>%
-      bind_rows()
+    keys_a_supprimer <- if (length(keys) > 0) {
+      infos <- keys %>%
+        map_dfr(~ s3readRDS_HL(.x, main_folder = FALSE) %>% mutate(.key = .x))
+      # Session courante (par token) + toutes les sessions expirées.
+      cle_courante  <- infos$.key[infos$token_value == token_value]
+      cles_expirees <- infos$.key[infos$expiration < Sys.time()]
+      unique(c(cle_courante, cles_expirees))
+    } else {
+      character(0)
+    }
 
-    token_expiré  <- token_on_s3_value %>%
-      filter(expiration < Sys.time()) %>%
-      pull(token_value)
-
-    token_a_effacer  <- c(token_value, token_expiré) %>% unique()
-    token_a_effacer2 <- str_c("session/", token_a_effacer, ".rds")
-    token_a_effacer2 %>% walk(s3delete_HL)
+    if (length(keys_a_supprimer) > 0) {
+      keys_a_supprimer %>% walk(s3delete_HL, main_folder = FALSE)
+    }
     message("Token(s) S3 supprimé(s)")
   }
 
