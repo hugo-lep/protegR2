@@ -185,6 +185,7 @@ cookie_activity_timestamp <- function(just_logged_out, input, session) {
     if (!s3exist_HL(object = file_path)) {
       just_logged_out(TRUE)
       session$userData$user_info$user_auth(NULL)
+      session$userData$user_info$auth_status("out")   # P4 (fonction non appelée, cohérence)
     }
 
     if (as.numeric(difftime(now, session$userData$timestamp_cookie(), units = "secs")) >

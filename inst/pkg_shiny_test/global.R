@@ -92,8 +92,8 @@ sessions <- new.env(parent = emptyenv())
 #
  s3_connection_HL(config_path = "data/")
  config_global <- s3readRDS_HL(object = "config_files/config_global.rds")
- config_global$protegR2$user_config_backend <- "s3"
-# config_global$protegR2$user_config_backend <- "postgres"
+# config_global$protegR2$user_config_backend <- "s3"
+ config_global$protegR2$user_config_backend <- "postgres"
 
 
 # ── Overrides locaux de config_global ─────────────────────────────────────────
@@ -111,16 +111,16 @@ config_global$protegR2$light_dark <- TRUE
 config_global$protegR2$theme <- theme_avn()
 
 
-# pool <- pool::dbPool(
-#   drv      = RPostgres::Postgres(),
-#   dbname   = config_global$protegR2$db$dbname,
-#   host     = config_global$protegR2$db$host,
-#   port     = config_global$protegR2$db$port,
-#   user     = config_global$protegR2$db$user,
-#   password = config_global$protegR2$db$password,
-#   minSize  = 2,
-#   maxSize  = 10
-# )
+ pool <- pool::dbPool(
+   drv      = RPostgres::Postgres(),
+   dbname   = config_global$protegR2$db$dbname,
+   host     = config_global$protegR2$db$host,
+   port     = config_global$protegR2$db$port,
+   user     = config_global$protegR2$db$user,
+   password = config_global$protegR2$db$password,
+   minSize  = 2,
+   maxSize  = 10
+ )
 #pool <- NULL
 
 
@@ -140,5 +140,5 @@ config_global$protegR2$theme <- theme_avn()
 #
 # Mode postgres : passer pool = NULL ou pointer vers une table inexistante.
 
-#protegR2_startup_check(config_global, pool = pool)
-protegR2_startup_check(config_global, pool = NULL)
+protegR2_startup_check(config_global, pool = pool)
+#protegR2_startup_check(config_global, pool = NULL)

@@ -390,7 +390,16 @@ protegR2_server <- function(input, output, session, style = "sidebar", pool = NU
     valid_user  = reactiveVal(NULL),  # liste complète des données de l'utilisateur
     token_value = NULL,               # UUID de session (non réactif intentionnellement)
     user_auth   = reactiveVal(NULL),  # NULL = non connecté | username = connecté
-    user_role   = reactiveVal(NULL)   # "user" | "admin" | "super_admin" | "dev"
+    user_role   = reactiveVal(NULL),  # "user" | "admin" | "super_admin" | "dev"
+
+    # auth_status pilote le renderUI (P4 — suppression du flash de login).
+    # 3 états : "checking" (auto-login en cours de vérification, on rend le splash)
+    #         | "in"  (confirmé connecté → app)
+    #         | "out" (confirmé non connecté → page de login).
+    # Distinct de user_auth (qui reste NULL/username) : "checking" et "out" ont
+    # tous deux user_auth == NULL, mais ne doivent PAS rendre la même page.
+    # Valeur initiale "checking" → au démarrage on rend le splash, jamais le login.
+    auth_status = reactiveVal("checking")
   )
 
   # tr() est la fonction de traduction retournée par make_tr().
@@ -652,6 +661,7 @@ protegR2_server <- function(input, output, session, style = "sidebar", pool = NU
     # couplage à la structure UI de ce serveur spécifique. La responsabilité
     # de "changer ce qui est affiché" appartient au serveur, pas à une fonction helper.
     session$userData$user_info$user_auth(valid_user$username)
+    session$userData$user_info$auth_status("in")   # P4 : rend l'app (pas le splash)
   })
 
 
@@ -716,7 +726,12 @@ protegR2_server <- function(input, output, session, style = "sidebar", pool = NU
         # Même vérification d'accès qu'au login manuel.
         # Si l'utilisateur n'a plus dev_access (flag retiré par le dev pendant
         # une session active), il sera bloqué au prochain auto-login (refresh).
-        if (!check_host_access(valid_user)) return(invisible(NULL))
+        # auth_status("out") AVANT le return : sinon on resterait bloqué sur le
+        # splash (cookie valide mais accès refusé → on doit montrer le login).
+        if (!check_host_access(valid_user)) {
+          session$userData$user_info$auth_status("out")
+          return(invisible(NULL))
+        }
 
         session$user      <- valid_user$username
         sessions[[session$token]] <- list(session = session, valid_user_df = valid_user_df)
@@ -732,6 +747,17 @@ protegR2_server <- function(input, output, session, style = "sidebar", pool = NU
 
         # Même logique qu'au login manuel : déclenche la bascule login → app.
         session$userData$user_info$user_auth(valid_user$username)
+        session$userData$user_info$auth_status("in")
+
+      } else {
+
+        # Aucune session valide : pas de cookie, expiré, ou fingerprint différent.
+        # Important (P4) : ce NULL est FIABLE dès le premier passage. get_cookie()
+        # lit le cookie depuis session$request (en-tête HTTP) tant que
+        # input$cookies_ready n'est pas TRUE — or l'en-tête HTTP est présent dès
+        # le chargement de la page. Donc NULL = vraiment "non connecté", pas
+        # "cookies pas encore reçus" → on peut basculer en "out" sans flash.
+        session$userData$user_info$auth_status("out")
       }
     }
   })
@@ -766,18 +792,27 @@ protegR2_server <- function(input, output, session, style = "sidebar", pool = NU
   #   dans protegR2_load_modules_UIs() — aucun paramètre à passer ici.
   output$main_ui <- renderUI({
 
-    if (is.null(session$userData$user_info$user_auth())) {
+    # ── Bascule splash / login / app pilotée par auth_status (P4) ──────────────
+    # 3 états. On ne rend JAMAIS l'app avant confirmation serveur du token
+    # (frontière de sécurité) ; le splash neutre couvre la latence de validation
+    # et évite que l'utilisateur déjà connecté voie un flash de la page de login.
+    status <- session$userData$user_info$auth_status()
 
-      # ── Page de login ────────────────────────────────────────────────────────
-      # Structure indépendante : card centrée, sans navbar ni sidebar.
-      # config_global lu depuis session$userData (capturé au démarrage)
-      # pour éviter l'évaluation paresseuse depuis le namespace du package.
-      .login_ui(session$userData$config_global, tr = tr)
+    # ── "checking" : auto-login en cours → splash (écran de chargement neutre) ──
+    if (identical(status, "checking")) {
+      return(protegR2_splash_ui(session$userData$config_global))
+    }
 
-    } else {
+    # ── "out" : page de login ──────────────────────────────────────────────────
+    # Structure indépendante : card centrée, sans navbar ni sidebar.
+    # config_global lu depuis session$userData (capturé au démarrage)
+    # pour éviter l'évaluation paresseuse depuis le namespace du package.
+    if (identical(status, "out")) {
+      return(.login_ui(session$userData$config_global, tr = tr))
+    }
 
-      # ── Application connectée ──────────────────────────────────────────────
-      #
+    # ── "in" : Application connectée ───────────────────────────────────────────
+    #
       # Le bouton logout est géré ici (et non dans le template) car c'est une
       # fonctionnalité core de protegR2 — garantit sa présence quel que soit
       # le layout choisi par l'utilisateur.
@@ -822,7 +857,6 @@ protegR2_server <- function(input, output, session, style = "sidebar", pool = NU
         .load_modules_UIs(session, tr)
 
       )
-    }
   })
 
 
@@ -1028,6 +1062,7 @@ protegR2_server <- function(input, output, session, style = "sidebar", pool = NU
     if (!session_valide) {
       just_logged_out(TRUE)
       session$userData$user_info$user_auth(NULL)
+      session$userData$user_info$auth_status("out")   # P4 : renderUI lit auth_status
     } else {
       # Session valide : prolonger l'expiration (S3 ou postgres via cookie_set_user)
       cookie_set_user(input, session)
@@ -1117,6 +1152,7 @@ protegR2_server <- function(input, output, session, style = "sidebar", pool = NU
         message = "Votre session a ete ouverte sur un autre appareil. Vous avez ete deconnecte."
       ))
       session$userData$user_info$user_auth(NULL)
+      session$userData$user_info$auth_status("out")   # P4 : renderUI lit auth_status
     }
   })
 

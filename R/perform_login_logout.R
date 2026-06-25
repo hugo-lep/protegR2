@@ -137,5 +137,6 @@ perform_logout <- function(session) {
   session$user <- NULL
   session$userData$user_info$valid_user(NULL)
   session$userData$user_info$user_auth(NULL)
+  session$userData$user_info$auth_status("out")   # P4 : rend la page de login
   message("Utilisateur déconnecté.")
 }
