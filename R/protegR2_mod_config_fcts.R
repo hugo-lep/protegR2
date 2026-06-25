@@ -38,8 +38,9 @@ protegR2_fct_change_pwd <- function(username, new_hash) {
     mutate(hash_password = if_else(username == as.character({{username}}),
                                    new_hash, hash_password))
 
-  s3saveRDS_HL(user_auth_updated,
-               object_name = "config_files/users_auth.rds")
+  # write_users_auth() : écrit sur S3 + rafraîchit le cache (étape 2). Couvre
+  # self-service ET reset admin — les deux passent par cette fonction.
+  write_users_auth(user_auth_updated)
 
   showNotification("Mot de passe modifié avec succès.", type = "message")
 }

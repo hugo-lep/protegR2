@@ -712,13 +712,12 @@ protegR2_server <- function(input, output, session, style = "sidebar", pool = NU
 
       if (!is.null(S3_save_cookie_valid)) {
 
-        # Rechargement des données utilisateur pour avoir les infos à jour.
-        # Local : déjà en mémoire. S3 : lecture sans cache.
-        all_users_df  <- if ((config_global$protegR2$user_config_backend %||% "none") == "local") {
-          config_global$protegR2$local_users_auth
-        } else {
-          s3readRDS_HL(object = "config_files/users_auth.rds")
-        }
+        # Rechargement des données utilisateur (rôle, dev_access, etc.).
+        # read_users_auth_cached() : cache mémoire + TTL (étape 2) → évite un GET
+        # S3 à chaque refresh. Path non-critique (utilisateur déjà authentifié) ;
+        # le cache reste frais car toute écriture passe par write_users_auth().
+        # Mode local géré à l'intérieur (table déjà en mémoire).
+        all_users_df  <- read_users_auth_cached(config_global)
         valid_user_df <- all_users_df %>%
           filter(username == S3_save_cookie_valid[[1, "username"]])
         valid_user <- as.list(valid_user_df)

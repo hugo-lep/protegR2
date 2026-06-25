@@ -401,8 +401,7 @@ mod_config_server <- function(id,
           )
         )
 
-      s3saveRDS_HL(user_auth_updated,
-                object_name = "config_files/users_auth.rds")
+      write_users_auth(user_auth_updated)   # S3 + rafraîchit le cache (étape 2)
 
       # Notification de succès
       showNotification("informations modifiées avec succès.", type = "message")
@@ -487,8 +486,7 @@ mod_config_server <- function(id,
           }
         )
 
-      s3saveRDS_HL(user_auth_updated,
-                   object_name = "config_files/users_auth.rds")
+      write_users_auth(user_auth_updated)   # S3 + rafraîchit le cache (étape 2)
       # Notification de succès
       showNotification("Nouvel utilisateur ajouté avec succès.", type = "message")
 
@@ -520,8 +518,7 @@ mod_config_server <- function(id,
     observeEvent(input$save_super_admin, {
       user_auth_db <- s3readRDS_HL("config_files/users_auth.rds") %>%
         mutate(role = if_else(username == input$super_admin_select_user, input$super_admin_select_role, role)) %>%
-
-        s3saveRDS_HL(object_name = "config_files/users_auth.rds")
+        write_users_auth()   # S3 + rafraîchit le cache (étape 2)
       # Notification de succès
       showNotification("Rôle de l'utilisateur enregistré avec succès", type = "message")
     })
@@ -568,7 +565,7 @@ mod_config_server <- function(id,
                               input$dev_select_role,
                               role))
 
-      s3saveRDS_HL(user_auth_db, object_name = "config_files/users_auth.rds")
+      write_users_auth(user_auth_db)   # S3 + rafraîchit le cache (étape 2)
       showNotification("Rôle enregistré avec succès.", type = "message")
     })
 
@@ -591,7 +588,7 @@ mod_config_server <- function(id,
                                     isTRUE(input$dev_access),
                                     dev_access))
 
-      s3saveRDS_HL(user_auth_db, object_name = "config_files/users_auth.rds")
+      write_users_auth(user_auth_db)   # S3 + rafraîchit le cache (étape 2)
 
       action <- if (isTRUE(input$dev_access)) "activé" else "retiré"
       showNotification(
