@@ -41,7 +41,8 @@ Imports:
     uuid
 Suggests:
     bslibHL,
-    testthat (>= 3.0.0)
+    testthat (>= 3.0.0),
+    withr
 Remotes: 
     hugo-lep/s3db,
     hugo-lep/bslibHL,

@@ -5,12 +5,7 @@
 # mock S3/DBI nécessaire. Les backends S3 et postgres viendront ensuite.
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
-
-# Vide .local_sessions puis le peuple. Chaque entrée : list(username, ...).
-seed_local_sessions <- function(entries = list()) {
-  rm(list = ls(.local_sessions), envir = .local_sessions)
-  for (tok in names(entries)) .local_sessions[[tok]] <- entries[[tok]]
-}
+# seed_local_sessions() et has_token() sont définis dans helper-protegR2.R.
 
 # Fausse session minimale en backend local — une simple liste suffit :
 # cookie_validator_delete n'accède qu'à config_global$...$user_config_backend
@@ -21,10 +16,6 @@ local_session <- function() {
     pool = NULL
   ))
 }
-
-# Présence d'un token dans .local_sessions (inherits = FALSE : on ne remonte pas
-# aux environnements parents).
-has_token <- function(tok) exists(tok, envir = .local_sessions, inherits = FALSE)
 
 # ── cookie_validator_delete() — backend local ────────────────────────────────
 
