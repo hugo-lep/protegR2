@@ -1198,7 +1198,7 @@ protegR2_server <- function(input, output, session, style = "sidebar", pool = NU
 # et définis dans un environnement externe au package.
 #
 # C'est le mécanisme standard prévu par R pour exactement ce cas de figure.
-# Voir aussi : utils::globalVariables() dans perform_login_logout.R pour
+# Voir aussi : utils::globalVariables() dans service_auth.R pour
 # le même patron appliqué à d'autres variables externes.
 utils::globalVariables(c(
   "protegR2_login_ui",

@@ -1,3 +1,7 @@
+# ══════════════════════════════════════════════════════════════════════════════
+# helpers_badge.R — bouton à badge animé (header) + sa dépendance HTML
+# ══════════════════════════════════════════════════════════════════════════════
+
 #' Bouton icone avec badge anime pour le header
 #'
 #' Cree un bouton icone avec un badge optionnel anime (messages, notifications).
@@ -51,5 +55,18 @@ protegr2_update_badge <- function(session = shiny::getDefaultReactiveDomain(), i
   session$sendCustomMessage(
     "pr2_update_badge",
     list(id = id, count = count)
+  )
+}
+protegr2_badge_dependency <- function() {
+  css_path <- system.file("www/pr2-badge.css", package = "protegR2")
+  mtime    <- as.integer(file.info(css_path)$mtime)
+  version  <- paste0(utils::packageVersion("protegR2"), ".", mtime)
+
+  htmltools::htmlDependency(
+    name       = "protegR2-badge",
+    version    = version,
+    src        = system.file("www", package = "protegR2"),
+    script     = "pr2-badge.js",
+    stylesheet = "pr2-badge.css"
   )
 }

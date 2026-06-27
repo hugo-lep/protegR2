@@ -201,6 +201,6 @@ Il repasse à `FALSE` au prochain clic sur le bouton login (login manuel).
 | Composant | Fichier | Fonctions clés |
 |---|---|---|
 | Boucle 45s + throttle | `R/protegR2.R` | `protegR2_server()` — blocs `observe()` et `observeEvent(throttled_inputs())` |
-| Login / Logout | `R/perform_login_logout.R` | `perform_login()`, `perform_logout()` |
-| Cookie & session S3 | `R/cookies_fcts.R` | `cookie_set_user()`, `cookie_remove_user()`, `cookie_auto_login()`, `cookie_validator_delete()` |
+| Login / Logout | `R/service_auth.R` | `perform_login()`, `perform_logout()` |
+| Cookie & session S3 | `R/model_session.R` | `cookie_set_user()`, `cookie_remove_user()`, `cookie_auto_login()`, `cookie_validator_delete()` |
 | Environnement sessions | `global.R` du projet | `sessions <- new.env()` |

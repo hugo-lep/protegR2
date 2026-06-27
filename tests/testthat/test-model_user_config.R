@@ -1,4 +1,4 @@
-# Tests de la config utilisateur (user_config_fcts.R) : get_user_config /
+# Tests de la config utilisateur (model_user_config.R) : get_user_config /
 # set_user_config sur les 4 backends (none / local / s3 / postgres).
 # Lecture seule de la session → une simple liste suffit.
 

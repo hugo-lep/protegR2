@@ -73,7 +73,7 @@ flowchart TD
     Server["protegR2_server()\nsession$userData$config_global <- config_global"]
     Templates["Templates UI\nsession$userData$config_global"]
     Login["protegR2_login_ui(config_global)\ntitre + fond + largeur card"]
-    Cookies["cookies_fcts.R\ncookie_name"]
+    Cookies["model_session.R\ncookie_name"]
     Utils["protegr2_lang_dropdown(config_global, idioma)\nlang_choice + lang_options"]
 
     S3 -->|"Chargement au démarrage"| Global
@@ -156,7 +156,7 @@ le serveur (le fichier S3 reste source de vérité).
 |---|---|
 | `protegR2_ui()` | `theme$bootswatch`, `theme$primary`, `ga_id`, `lang_choice`, `lang_default` |
 | `protegR2_server()` | `lang_default` (init `idioma` reactiveVal) |
-| `cookies_fcts.R` | `cookie_name` |
+| `model_session.R` | `cookie_name` |
 | `protegr2_lang_dropdown()` | `lang_choice`, `lang_options`, `lang_default` |
 | `protegr2_layout_controls()` | — (pas de config_global direct) |
 | Templates | `header_title`, via `protegr2_lang_dropdown()` |
@@ -202,7 +202,7 @@ d'API et credentials sans risque d'exposition.
 | Chargement démarrage | `inst/files_to_copy/R/global.R` | `s3readRDS_HL("config_files/config_global.rds")` |
 | Capture session | `R/protegR2.R` | `session$userData$config_global <- config_global` |
 | Usage UI | `R/protegR2.R` | `protegR2_ui(config_global, ...)` |
-| Usage langue | `R/protegR2_utils_ui.R` | `protegr2_lang_dropdown(config_global, idioma)` |
+| Usage langue | `R/helpers_ui.R` | `protegr2_lang_dropdown(config_global, idioma)` |
 | Setup projet | `inst/files_to_copy/dev/01_protegR2_start.R` | Valeurs de démonstration |
 
 ---

@@ -1,5 +1,5 @@
 # ══════════════════════════════════════════════════════════════════════════════
-# user_config_fcts.R
+# model_user_config.R
 # ══════════════════════════════════════════════════════════════════════════════
 #
 # Fonctions de lecture et d'écriture de la configuration par utilisateur.

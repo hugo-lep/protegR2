@@ -1,5 +1,5 @@
 # ══════════════════════════════════════════════════════════════════════════════
-# users_auth_cache.R
+# model_users_auth.R
 # ══════════════════════════════════════════════════════════════════════════════
 #
 # Cache mémoire de users_auth.rds — réduction de latence au démarrage (étape 2).

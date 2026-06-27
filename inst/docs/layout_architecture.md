@@ -18,7 +18,7 @@ flowchart TD
     Server["protegR2_server()\nrenderUI\nR/protegR2.R"]
     Login["protegR2_login_ui()\nR/ du projet"]
     Template["protegR2_load_modules_UIs()\nR/ du projet"]
-    Controls["protegr2_layout_controls()\nprotegr2_lang_dropdown()\nR/protegR2_utils_ui.R"]
+    Controls["protegr2_layout_controls()\nprotegr2_lang_dropdown()\nR/helpers_ui.R"]
 
     UI -->|"bootstrapLib + theme\nuiOutput('main_ui')"| Server
     Server -->|"user_auth() == NULL"| Login
@@ -90,7 +90,7 @@ dans l'URL à chaque navigation (uniquement pour les templates avec `id="nav_tab
 
 ## Fonctions utilitaires partagées
 
-### `protegr2_layout_controls(gear)` — `R/protegR2_utils_ui.R`
+### `protegr2_layout_controls(gear)` — `R/helpers_ui.R`
 
 Retourne un `tagList()` présent au début de chaque template :
 
@@ -102,7 +102,7 @@ Retourne un `tagList()` présent au début de chaque template :
    - `position: fixed; bottom: 24px; right: 24px; z-index: 9997`
    - `inputId = "open_config_modal"` — écouté dans `protegR2_load_modules_servers.R`
 
-### `protegr2_lang_dropdown(config_global, idioma)` — `R/protegR2_utils_ui.R`
+### `protegr2_lang_dropdown(config_global, idioma)` — `R/helpers_ui.R`
 
 Construit le dropdown Bootstrap de sélection de langue depuis
 `config_global$protegR2$lang_options`. Retourne `NULL` si `lang_choice` est
@@ -183,7 +183,7 @@ Les templates sources sont dans `inst/files_to_copy/template_UIs_style/`.
 |---|---|---|
 | Wrapper UI | `R/protegR2.R` | `protegR2_ui()` |
 | Orchestration serveur | `R/protegR2.R` | `protegR2_server()`, `output$main_ui` |
-| Utilitaires UI | `R/protegR2_utils_ui.R` | `protegr2_layout_controls()`, `protegr2_lang_dropdown()` |
+| Utilitaires UI | `R/helpers_ui.R` | `protegr2_layout_controls()`, `protegr2_lang_dropdown()` |
 | Templates | `inst/files_to_copy/template_UIs_style/` | `sidebar.R`, `navbar.R`, `fluid.R`, `fixed.R`, `fillable.R`, `sidebarHL.R` |
 | Initialisation | `R/protegR2_init.R` | `protegR2_init_layout()` |
 | Capture projet | `R/project_fn.R` | `project_fn()` |

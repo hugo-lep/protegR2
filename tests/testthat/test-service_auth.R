@@ -1,5 +1,4 @@
-# Tests de l'orchestration login/logout (perform_login_logout.R).
-# Futur service_auth.R (Phase C).
+# Tests de l'orchestration login/logout (service_auth.R).
 #
 # perform_login mute session$userData$user_info en place → on utilise
 # make_env_session() (session basée sur des environnements). Voir helper-protegR2.R.

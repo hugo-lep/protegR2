@@ -1,5 +1,5 @@
 # Tests des helpers de cookie (fonctions pures, sans S3 ni réactivité Shiny).
-# Format du cookie : "{userID}__{token}" (voir cookies_fcts.R, correction 0.2/P5).
+# Format du cookie : "{userID}__{token}" (voir helpers_cookie.R, correction 0.2/P5).
 # Ces fonctions sont internes (@noRd) mais accessibles directement dans les tests
 # du package (testthat charge le namespace).
 
