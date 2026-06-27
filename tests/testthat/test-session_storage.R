@@ -248,3 +248,157 @@ test_that("cookie_auto_login retourne NULL pour un cookie ancien format (token s
 
   expect_null(cookie_auto_login(input = NULL, session = fake_session()))
 })
+
+# ── cookie_set_user() / cookie_auto_login() — backends postgres & S3 ─────────
+
+# Session complète paramétrable par backend (user_info + config + pool).
+full_session <- function(backend = "local", pool = NULL) {
+  list(userData = list(
+    user_info = list(
+      token_value = "tok1",
+      valid_user  = function() list(inactivity_delay = 30, username = "alice", userID = 7L)
+    ),
+    config_global = list(protegR2 = list(
+      user_config_backend = backend,
+      cookie_name         = "protegr2_cookie"
+    )),
+    pool = pool
+  ))
+}
+
+fake_pool <- function() structure(list(), class = "fake_pool")
+
+# -- cookie_set_user --------------------------------------------------------------
+
+test_that("cookie_set_user (postgres) fait un INSERT ... ON CONFLICT + pose le cookie", {
+  captured_sql <- NULL; captured_params <- NULL; captured_cookie <- NULL
+
+  local_mocked_bindings(
+    get_fingerprint = function(input) list(fingerprint = "fp-abc"),
+    set_cookie = function(cookie_name, cookie_value, expiration) {
+      captured_cookie <<- cookie_value; invisible(NULL)
+    }
+  )
+  local_mocked_bindings(
+    dbExecute = function(conn, statement, params = NULL) {
+      captured_sql <<- statement; captured_params <<- params; 1L
+    },
+    .package = "DBI"
+  )
+
+  cookie_set_user(input = NULL, session = full_session("postgres", pool = fake_pool()))
+
+  expect_match(captured_sql, "INSERT INTO protegr2.sessions")
+  expect_match(captured_sql, "ON CONFLICT")
+  expect_equal(captured_params[[1]], "tok1")    # token_value
+  expect_equal(captured_params[[2]], "alice")   # username
+  expect_equal(captured_params[[4]], "fp-abc")  # finger_print
+  expect_equal(captured_cookie, "7__tok1")
+})
+
+test_that("cookie_set_user (S3) écrit session/{userID}__{token}.rds + pose le cookie", {
+  saved_value <- NULL; saved_name <- NULL; captured_cookie <- NULL
+
+  local_mocked_bindings(
+    get_fingerprint = function(input) list(fingerprint = "fp-abc"),
+    set_cookie = function(cookie_name, cookie_value, expiration) {
+      captured_cookie <<- cookie_value; invisible(NULL)
+    },
+    s3saveRDS_HL = function(value, object_name) {
+      saved_value <<- value; saved_name <<- object_name; invisible(NULL)
+    }
+  )
+
+  cookie_set_user(input = NULL, session = full_session("s3"))
+
+  expect_equal(saved_name, "session/7__tok1.rds")
+  expect_equal(saved_value$username, "alice")
+  expect_equal(saved_value$userID, 7L)
+  expect_equal(saved_value$finger_print, "fp-abc")
+  expect_equal(captured_cookie, "7__tok1")
+})
+
+# -- cookie_auto_login ------------------------------------------------------------
+
+test_that("cookie_auto_login (postgres) retourne la ligne si la requête matche", {
+  captured_params <- NULL
+  fake_row <- data.frame(
+    token_value = "tok1", username = "alice",
+    expiration = Sys.time() + 3600, finger_print = "fp-abc",
+    stringsAsFactors = FALSE
+  )
+
+  local_mocked_bindings(get_fingerprint = function(input) list(fingerprint = "fp-abc"))
+  local_mocked_bindings(get_cookie = function(...) "7__tok1", .package = "cookies")
+  local_mocked_bindings(
+    dbGetQuery = function(conn, statement, params = NULL) { captured_params <<- params; fake_row },
+    .package = "DBI"
+  )
+
+  res <- cookie_auto_login(input = NULL, session = full_session("postgres", pool = fake_pool()))
+
+  expect_equal(nrow(res), 1)
+  expect_equal(res$username, "alice")
+  expect_equal(captured_params, list("tok1", "fp-abc"))   # token + fingerprint
+})
+
+test_that("cookie_auto_login (postgres) retourne NULL si aucune ligne", {
+  local_mocked_bindings(get_fingerprint = function(input) list(fingerprint = "fp-abc"))
+  local_mocked_bindings(get_cookie = function(...) "7__tok1", .package = "cookies")
+  local_mocked_bindings(
+    dbGetQuery = function(conn, statement, params = NULL) data.frame(),  # 0 ligne
+    .package = "DBI"
+  )
+
+  expect_null(cookie_auto_login(input = NULL, session = full_session("postgres", pool = fake_pool())))
+})
+
+test_that("cookie_auto_login (S3) lit session/{userID}__{token}.rds et valide", {
+  checked_path <- NULL
+  fake_df <- data.frame(
+    token_value = "tok1", username = "alice",
+    expiration = Sys.time() + 3600, finger_print = "fp-abc",
+    stringsAsFactors = FALSE
+  )
+
+  local_mocked_bindings(
+    get_fingerprint = function(input) list(fingerprint = "fp-abc"),
+    s3exist_HL  = function(object) { checked_path <<- object; TRUE },
+    s3readRDS_HL = function(object) fake_df
+  )
+  local_mocked_bindings(get_cookie = function(...) "7__tok1", .package = "cookies")
+
+  res <- cookie_auto_login(input = NULL, session = full_session("s3"))
+
+  expect_equal(checked_path, "session/7__tok1.rds")   # chemin avec userID (0.2)
+  expect_equal(nrow(res), 1)
+  expect_equal(res$username, "alice")
+})
+
+test_that("cookie_auto_login (S3) rejette si le fingerprint ne matche pas", {
+  fake_df <- data.frame(
+    token_value = "tok1", username = "alice",
+    expiration = Sys.time() + 3600, finger_print = "fp-REEL",
+    stringsAsFactors = FALSE
+  )
+
+  local_mocked_bindings(
+    get_fingerprint = function(input) list(fingerprint = "fp-ATTAQUANT"),
+    s3exist_HL  = function(object) TRUE,
+    s3readRDS_HL = function(object) fake_df
+  )
+  local_mocked_bindings(get_cookie = function(...) "7__tok1", .package = "cookies")
+
+  expect_null(cookie_auto_login(input = NULL, session = full_session("s3")))
+})
+
+test_that("cookie_auto_login (S3) retourne NULL si le fichier n'existe pas", {
+  local_mocked_bindings(
+    get_fingerprint = function(input) list(fingerprint = "fp-abc"),
+    s3exist_HL  = function(object) FALSE,
+    s3readRDS_HL = function(object) stop("ne devrait pas etre lu si le fichier n'existe pas")
+  )
+  local_mocked_bindings(get_cookie = function(...) "7__tok1", .package = "cookies")
+
+  expect_null(cookie_auto_login(input = NULL, session = full_session("s3")))
+})
