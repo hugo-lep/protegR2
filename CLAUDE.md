@@ -180,12 +180,12 @@ Le package doit s'adapter à plusieurs types de pages bslib, sans imposer une st
 ### Architecture modules
 
 **Ce qui est dans le package (fonctions exportées, jamais modifiées par l'utilisateur) :**
+- `R/protegR2.R` — contient `protegR2_ui()` et `protegR2_server()`. **Fait partie intégrante du package, n'est PAS copié dans le projet** : le `ui.R`/`server.R` du projet appellent ces fonctions exportées. (Historiquement copié dans le projet à l'époque de l'ancêtre `protegR` ; désormais intégré.)
 - Toutes les fonctions d'auth : login, logout, cookies, fingerprint, gestion des sessions
 - Les modules de configuration (`mod_config_*`)
 - Les fonctions d'initialisation (`protegR2_init`, `protegR2_copy_files`, etc.)
 
 **Ce qui est copié dans le projet utilisateur à l'initialisation :**
-- `R/protegR2.R` — contient `protegR2_ui()` et `protegR2_server()`. Copié dans `R/` du projet car pas encore stabilisé comme fonction de package. À terme, quand tout sera testé, ces deux fonctions intégreront directement le package.
 - `R/protegR2_login_ui.R` — UI de la page de login, **conçu pour être personnalisé** par projet (fond, logo, couleurs, texte de bienvenue). C'est le seul fichier UI que l'utilisateur est censé modifier.
 - `R/protegR2_load_modules_UIs.R` — liste des modules UI à afficher selon le rôle (à personnaliser par projet)
 - `R/protegR2_load_modules_servers.R` — liste des modules serveurs à charger (à personnaliser par projet)
