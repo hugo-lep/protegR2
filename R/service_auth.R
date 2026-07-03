@@ -1,3 +1,90 @@
+# ══════════════════════════════════════════════════════════════════════════════
+# service_auth.R
+# ══════════════════════════════════════════════════════════════════════════════
+#
+# Logique métier de l'authentification : orchestration login/logout
+# (perform_login / perform_logout) + gardes du flux de login
+# (increment_failures, check_host_access, extraites de protegR2_server en D.2).
+# ══════════════════════════════════════════════════════════════════════════════
+
+
+#' Incrémente le compteur d'échecs de connexion (protection brute force)
+#'
+#' Extraite de protegR2_server() (Phase D.2) : `config_global` est passé
+#' explicitement au lieu d'être capturé par closure via `session`.
+#'
+#' Règle : sous `max_login_attempts` → compteur incrémenté sans verrou ; au-delà
+#' → verrou de `lockout_duration_s` secondes. Seuils lus dans
+#' `config_global$protegR2$security` (fallback `%||%` si absent). Verrou local à
+#' la session (disparaît si l'onglet est fermé — verrou persistant S3 prévu 2.7).
+#'
+#' @param failures Liste courante `list(count, locked_until)`.
+#' @param config_global Configuration globale (seuils de sécurité).
+#' @return `list(count, locked_until)` mise à jour.
+#'
+#' @importFrom rlang %||%
+#' @noRd
+increment_failures <- function(failures, config_global) {
+  security     <- config_global$protegR2$security
+  max_attempts <- security$max_login_attempts %||% 5
+  lockout_s    <- security$lockout_duration_s %||% 30
+
+  new_count    <- failures$count + 1
+  locked_until <- if (new_count >= max_attempts) Sys.time() + lockout_s else NULL
+  list(count = new_count, locked_until = locked_until)
+}
+
+
+#' Vérifie l'accès à un host restreint (dev_access)
+#'
+#' Extraite de protegR2_server() (Phase D.2), dépendances explicites.
+#'
+#' Certains hosts (staging/dev) exigent `dev_access = TRUE`. Le rôle "dev" passe
+#' toujours. Liste des hosts dans `config_global$protegR2$security$restricted_hosts`
+#' (NULL/vide → accès libre). `override_host` permet de simuler un host en local.
+#'
+#' @param valid_user Infos utilisateur (`role`, `dev_access`).
+#' @param config_global Configuration globale (`restricted_hosts`, `override_host`).
+#' @param session Session Shiny (`clientData` + `sendSweetAlert`).
+#' @param tr Fonction de traduction.
+#' @return `TRUE` si accès accordé ; `FALSE` (+ alerte) si refusé.
+#'
+#' @importFrom shinyWidgets sendSweetAlert
+#' @importFrom rlang %||%
+#' @noRd
+check_host_access <- function(valid_user, config_global, session, tr) {
+
+  restricted <- config_global$protegR2$security$restricted_hosts
+
+  # Aucun host restreint configuré → accès libre pour tous
+  if (is.null(restricted) || length(restricted) == 0) return(TRUE)
+
+  # Identifiant de l'URL courante : hostname + pathname (supporte sous-domaine
+  # et sous-dossier). override_host permet de simuler n'importe quelle valeur en local.
+  current_host <- config_global$protegR2$security$override_host %||%
+                  paste0(session$clientData$url_hostname,
+                         session$clientData$url_pathname)
+
+  # URL non restreinte → accès libre
+  if (!current_host %in% restricted) return(TRUE)
+
+  # Host restreint : "dev" passe toujours ; les autres ont besoin du flag.
+  # isTRUE() gère dev_access absent/NA (utilisateurs créés avant la colonne).
+  if (valid_user$role == "dev" || isTRUE(valid_user$dev_access)) return(TRUE)
+
+  # Accès refusé — message clair et arrêt.
+  sendSweetAlert(
+    session,
+    title = tr("access_denied")       %||% "Accès refusé",
+    text  = tr("dev_access_required") %||%
+            paste0("Votre compte n'est pas autorisé à accéder",
+                   " à cette version de l'application."),
+    type  = "error"
+  )
+  FALSE
+}
+
+
 #' Fonction pour se connecter
 #'
 #' @param valid_user Liste de liste avec les infos de l'utilisateur qui se connecte
