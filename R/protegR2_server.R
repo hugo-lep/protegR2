@@ -188,31 +188,11 @@ protegR2_server <- function(input, output, session, style = "sidebar", pool = NU
   # même si l'utilisateur n'est pas encore connecté — Shiny les met en attente.
   project_fn("protegR2_load_modules_servers")(sessions, input, session)
 
-  # ── Changement de langue ──────────────────────────────────────────────────
-  #
-  # Ici on veut exactement observeEvent : réagir seulement quand l'utilisateur
-  # change la langue, pas forcer une "non-traduction" au démarrage.
-  observeEvent(input$select_idioma, {
-    session$userData$idioma(input$select_idioma)
-  })
+  # ── Changement de langue → server_language() ──────────────────────────────
+  server_language(input, session)
 
-  # ── Récupération de l'IP client ───────────────────────────────────────────
-  #
-  # observe() sans input explicite — ses dépendances sont implicites :
-  # Shiny les détecte automatiquement à la première exécution.
-  # Ici : session$clientData$url_hostname est la dépendance implicite.
-  #
-  # req(valeur) est une "garde réactive" :
-  #   - Si valeur est NULL, NA, FALSE, ou vide → arrêt SILENCIEUX du bloc
-  #   - Shiny ne lève pas d'erreur, il met juste le bloc en attente
-  #   - Le bloc sera ré-exécuté dès que la dépendance devient disponible
-  #
-  # Sans req() ici : fetch_client_ip() serait appelée avec url_hostname = NULL
-  # pendant les premières millisecondes de chargement → erreur ou IP nulle.
-  observe({
-    req(session$clientData$url_hostname)
-    fetch_client_ip(session)
-  })
+  # ── Récupération de l'IP client → server_client_ip() ──────────────────────
+  server_client_ip(session)
 
 
   # ══════════════════════════════════════════════════════════════════════════
@@ -385,25 +365,8 @@ protegR2_server <- function(input, output, session, style = "sidebar", pool = NU
   })
 
 
-  # ══════════════════════════════════════════════════════════════════════════
-  # ── Déconnexion (logout) ──────────────────────────────────────────────────
-  # ══════════════════════════════════════════════════════════════════════════
-  #
-  # observeEvent sur input$logout : le bouton "Déconnexion" est rendu dans
-  # output$main_ui quand l'utilisateur est connecté. Shiny reconnaît les inputs
-  # même s'ils sont créés dynamiquement par renderUI — aucun traitement spécial
-  # nécessaire de notre côté.
-  #
-  # perform_logout() gère :
-  #   - Suppression du fichier de session S3 (token invalide immédiatement)
-  #   - Suppression des tokens expirés d'autres utilisateurs (nettoyage)
-  #   - Envoi du message forceReload aux sessions concurrentes du même user
-  #   - Suppression du cookie navigateur
-  #   - Remise à NULL de user_auth() → bascule retour vers la page de login
-  observeEvent(input$logout, {
-    just_logged_out(TRUE)
-    perform_logout(session = session)
-  })
+  # ── Déconnexion (logout) → server_logout() ────────────────────────────────
+  server_logout(input, session, just_logged_out)
 
 
   # ══════════════════════════════════════════════════════════════════════════
