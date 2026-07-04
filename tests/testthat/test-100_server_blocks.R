@@ -180,3 +180,41 @@ test_that("server_auto_login : pas de cookie valide → auth_status out", {
     }
   )
 })
+
+# ── server_render_main() (renderUI splash / login / app) ──────────────────────
+
+# Monte server_render_main avec un auth_status CONSTANT et des stubs UI marqués,
+# puis retourne le HTML de output$main_ui. auth_status fixe → pas de re-rendu.
+# Le HTML est capturé par <<- DANS l'expr (testServer ne retourne pas sa valeur).
+render_main_html <- function(status) {
+  html <- NULL
+  shiny::testServer(
+    function(input, output, session) {
+      session$userData$user_info     <- list(auth_status = function() status)
+      session$userData$config_global <- list()   # header_title absent → "Application"
+      server_render_main(
+        output, session, identity,
+        function(config, tr)  shiny::tags$div("MARQUEUR-LOGIN"),
+        function(session, tr) shiny::tags$div("MARQUEUR-APP")
+      )
+    },
+    { html <<- as.character(output$main_ui) }
+  )
+  html
+}
+
+# all = FALSE : output$main_ui rend un VECTEUR (HTML + dépendances) ; on vérifie
+# qu'AU MOINS un élément contient le marqueur.
+test_that("server_render_main : auth_status 'checking' → splash", {
+  expect_match(render_main_html("checking"), "protegr2-splash", all = FALSE)
+})
+
+test_that("server_render_main : auth_status 'out' → page de login", {
+  expect_match(render_main_html("out"), "MARQUEUR-LOGIN", all = FALSE)
+})
+
+test_that("server_render_main : auth_status 'in' → app (layout + bouton logout)", {
+  html <- render_main_html("in")
+  expect_match(html, "MARQUEUR-APP", all = FALSE)   # layout du projet rendu
+  expect_match(html, "logout",       all = FALSE)   # bouton logout core présent
+})

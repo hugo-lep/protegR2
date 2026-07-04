@@ -333,3 +333,90 @@ server_auto_login <- function(input, session, config_global, tr, just_logged_out
     }
   })
 }
+
+
+#' Rendu principal : bascule splash / login / app (renderUI)
+#'
+#' output$main_ui — le point central de la bascule, piloté par auth_status (P4) :
+#'   "checking" → splash (écran de chargement neutre) ;
+#'   "out"      → page de login (.login_ui du projet, card centrée) ;
+#'   "in"       → bouton logout core + layout complet (.load_modules_UIs du projet).
+#' On ne rend JAMAIS l'app avant confirmation serveur du token (frontière sécurité).
+#'
+#' @param output,session Contexte Shiny.
+#' @param tr Fonction de traduction.
+#' @param .login_ui Fonction UI de login du projet (capturée via project_fn).
+#' @param .load_modules_UIs Fonction layout du projet (capturée via project_fn).
+#'
+#' @importFrom shiny renderUI tagList div actionButton icon
+#' @noRd
+server_render_main <- function(output, session, tr, .login_ui, .load_modules_UIs) {
+  output$main_ui <- renderUI({
+
+    # ── Bascule splash / login / app pilotée par auth_status (P4) ──────────────
+    # 3 états. On ne rend JAMAIS l'app avant confirmation serveur du token
+    # (frontière de sécurité) ; le splash neutre couvre la latence de validation
+    # et évite que l'utilisateur déjà connecté voie un flash de la page de login.
+    status <- session$userData$user_info$auth_status()
+
+    # ── "checking" : auto-login en cours → splash (écran de chargement neutre) ──
+    if (identical(status, "checking")) {
+      return(protegR2_splash_ui(session$userData$config_global))
+    }
+
+    # ── "out" : page de login ──────────────────────────────────────────────────
+    # Structure indépendante : card centrée, sans navbar ni sidebar.
+    # config_global lu depuis session$userData (capturé au démarrage)
+    # pour éviter l'évaluation paresseuse depuis le namespace du package.
+    if (identical(status, "out")) {
+      return(.login_ui(session$userData$config_global, tr = tr))
+    }
+
+    # ── "in" : Application connectée ───────────────────────────────────────────
+    #
+      # Le bouton logout est géré ici (et non dans le template) car c'est une
+      # fonctionnalité core de protegR2 — garantit sa présence quel que soit
+      # le layout choisi par l'utilisateur.
+      #
+      # z-index 9998 : sous le sélecteur de langue (9999), au-dessus du contenu.
+      # right: 140px laisse la place au sélecteur de langue (110px + marge).
+      tagList(
+
+        div(
+          class = "protegr2-logout-fixed",
+          style = "position: fixed; top: 10px; right: 140px; z-index: 9998;",
+          actionButton(
+            "logout",
+            label = tagList(icon("right-from-bracket"), tr("logout")),
+            class = "btn-outline-secondary btn-sm"
+          )
+        ),
+
+        # ── Toggle dark/light : PAS de version "fixed" ici (contrairement à logout) ──
+        #
+        # Pourquoi cette asymétrie avec le bouton logout juste au-dessus ?
+        #   logout est un actionButton = un simple compteur d'événements. En avoir
+        #   deux (fixe + header) avec le même inputId est sans danger : les deux
+        #   incrémentent input$logout, le serveur réagit pareil.
+        #
+        #   bslib::input_dark_mode() est un web component à ÉTAT BIDIRECTIONNEL :
+        #   il surveille data-bs-theme via un MutationObserver ET réécrit cet
+        #   attribut selon son propre état interne. Deux instances avec le même
+        #   inputId se BATTENT : cliquer l'une fait réécrire l'autre dans l'état
+        #   inverse → le thème bascule puis revient aussitôt, et deux écritures
+        #   backend de valeurs opposées sont émises. Inutilisable en double.
+        #
+        # Conséquence : le toggle est rendu UNE SEULE FOIS, dans le header du
+        # template (R/ du projet), à côté de lang_dropdown et logout. L'observer
+        # serveur ci-dessous écoute input$dark_mode_toggle quel que soit l'endroit
+        # où le widget est placé — protegR2_ui() n'a donc rien à rendre ici.
+        # Un template personnalisé qui veut le dark mode doit ajouter lui-même
+        # bslib::input_dark_mode(id = "dark_mode_toggle") à son header.
+
+        # Layout complet retourné par le template R/ du projet.
+        # Peut être navset_pill_list(), page_navbar(), page_fillable(), etc.
+        .load_modules_UIs(session, tr)
+
+      )
+  })
+}
