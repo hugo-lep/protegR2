@@ -1,5 +1,5 @@
 # ══════════════════════════════════════════════════════════════════════════════
-# server_blocks.R
+# 100_server_blocks.R
 # ══════════════════════════════════════════════════════════════════════════════
 #
 # Blocs réactifs de protegR2_server() extraits en fonctions à dépendances
@@ -254,5 +254,82 @@ server_login <- function(input, session, config_global, tr, login_failures, just
     # de "changer ce qui est affiché" appartient au serveur, pas à une fonction helper.
     session$userData$user_info$user_auth(valid_user$username)
     session$userData$user_info$auth_status("in")   # P4 : rend l'app (pas le splash)
+  })
+}
+
+
+#' Observer d'auto-login par cookie
+#'
+#' observe() sans déclencheur explicite : dépendances réactives implicites sur
+#' just_logged_out(), user_auth(), et input$cookies (via cookie_auto_login()).
+#' Au démarrage/refresh, tente une reconnexion via le cookie. Si valide : recharge
+#' les données user (read_users_auth_cached, cache P5), vérifie l'accès host,
+#' prolonge la session (perform_login, même token) et bascule vers l'app. Sinon →
+#' auth_status("out"), fiable dès le 1er passage (cf. P4, get_cookie lit l'en-tête HTTP).
+#'
+#' @param input,session Contexte Shiny.
+#' @param config_global Configuration globale.
+#' @param tr Fonction de traduction.
+#' @param just_logged_out reactiveVal — bloque l'auto-login juste après un logout.
+#'
+#' @importFrom shiny observe
+#' @importFrom dplyr filter
+#' @importFrom magrittr %>%
+#' @noRd
+server_auto_login <- function(input, session, config_global, tr, just_logged_out) {
+  observe({
+    if (!just_logged_out() && is.null(session$userData$user_info$user_auth())) {
+
+      S3_save_cookie_valid <- cookie_auto_login(input = input, session = session)
+
+      if (!is.null(S3_save_cookie_valid)) {
+
+        # Rechargement des données utilisateur (rôle, dev_access, etc.).
+        # read_users_auth_cached() : cache mémoire + TTL (étape 2) → évite un GET
+        # S3 à chaque refresh. Path non-critique (utilisateur déjà authentifié) ;
+        # le cache reste frais car toute écriture passe par write_users_auth().
+        # Mode local géré à l'intérieur (table déjà en mémoire).
+        all_users_df  <- read_users_auth_cached(config_global)
+        valid_user_df <- all_users_df %>%
+          filter(username == S3_save_cookie_valid[[1, "username"]])
+        valid_user <- as.list(valid_user_df)
+
+        # Même vérification d'accès qu'au login manuel.
+        # Si l'utilisateur n'a plus dev_access (flag retiré par le dev pendant
+        # une session active), il sera bloqué au prochain auto-login (refresh).
+        # auth_status("out") AVANT le return : sinon on resterait bloqué sur le
+        # splash (cookie valide mais accès refusé → on doit montrer le login).
+        if (!check_host_access(valid_user, config_global, session, tr)) {
+          session$userData$user_info$auth_status("out")
+          return(invisible(NULL))
+        }
+
+        session$user      <- valid_user$username
+        sessions[[session$token]] <- list(session = session, valid_user_df = valid_user_df)
+
+        # On réutilise le token du cookie (pas de nouveau token) — l'auto-login
+        # prolonge la session existante, il ne crée pas une nouvelle session.
+        perform_login(
+          valid_user  = valid_user,
+          token_value = S3_save_cookie_valid[[1, "token_value"]],
+          input       = input,
+          session     = session
+        )
+
+        # Même logique qu'au login manuel : déclenche la bascule login → app.
+        session$userData$user_info$user_auth(valid_user$username)
+        session$userData$user_info$auth_status("in")
+
+      } else {
+
+        # Aucune session valide : pas de cookie, expiré, ou fingerprint différent.
+        # Important (P4) : ce NULL est FIABLE dès le premier passage. get_cookie()
+        # lit le cookie depuis session$request (en-tête HTTP) tant que
+        # input$cookies_ready n'est pas TRUE — or l'en-tête HTTP est présent dès
+        # le chargement de la page. Donc NULL = vraiment "non connecté", pas
+        # "cookies pas encore reçus" → on peut basculer en "out" sans flash.
+        session$userData$user_info$auth_status("out")
+      }
+    }
   })
 }

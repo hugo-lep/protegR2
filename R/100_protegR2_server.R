@@ -203,80 +203,8 @@ protegR2_server <- function(input, output, session, style = "sidebar", pool = NU
   server_logout(input, session, just_logged_out)
 
 
-  # ══════════════════════════════════════════════════════════════════════════
-  # ── Auto-login via cookie ─────────────────────────────────────────────────
-  # ══════════════════════════════════════════════════════════════════════════
-  #
-  # observe() sans déclencheur explicite — ses dépendances réactives implicites :
-  #   - just_logged_out()                          → bloque après logout
-  #   - session$userData$user_info$user_auth()     → évite de relancer si connecté
-  #   - input$cookies (via cookie_auto_login)      → mis à jour par add_cookie_handlers()
-  #
-  # Shiny détecte ces dépendances automatiquement à la première exécution et
-  # ré-exécute le bloc chaque fois qu'une d'elles change.
-  #
-  # Flux d'exécution :
-  #   1. Au démarrage (juste_logged_out = FALSE, user_auth = NULL) → tente auto-login
-  #   2. cookie_auto_login() lit le cookie du navigateur et vérifie S3 :
-  #      - Cookie absent ou expiré ou fingerprint différent → retourne NULL → rien
-  #      - Cookie valide → retourne la ligne S3 du token → on connecte l'utilisateur
-  #   3. Après logout → just_logged_out() est TRUE → le if() ne s'exécute pas
-  #   4. Après login (manuel ou auto) → user_auth() n'est plus NULL → le if() ne s'exécute pas
-  observe({
-    if (!just_logged_out() && is.null(session$userData$user_info$user_auth())) {
-
-      S3_save_cookie_valid <- cookie_auto_login(input = input, session = session)
-
-      if (!is.null(S3_save_cookie_valid)) {
-
-        # Rechargement des données utilisateur (rôle, dev_access, etc.).
-        # read_users_auth_cached() : cache mémoire + TTL (étape 2) → évite un GET
-        # S3 à chaque refresh. Path non-critique (utilisateur déjà authentifié) ;
-        # le cache reste frais car toute écriture passe par write_users_auth().
-        # Mode local géré à l'intérieur (table déjà en mémoire).
-        all_users_df  <- read_users_auth_cached(config_global)
-        valid_user_df <- all_users_df %>%
-          filter(username == S3_save_cookie_valid[[1, "username"]])
-        valid_user <- as.list(valid_user_df)
-
-        # Même vérification d'accès qu'au login manuel.
-        # Si l'utilisateur n'a plus dev_access (flag retiré par le dev pendant
-        # une session active), il sera bloqué au prochain auto-login (refresh).
-        # auth_status("out") AVANT le return : sinon on resterait bloqué sur le
-        # splash (cookie valide mais accès refusé → on doit montrer le login).
-        if (!check_host_access(valid_user, config_global, session, tr)) {
-          session$userData$user_info$auth_status("out")
-          return(invisible(NULL))
-        }
-
-        session$user      <- valid_user$username
-        sessions[[session$token]] <- list(session = session, valid_user_df = valid_user_df)
-
-        # On réutilise le token du cookie (pas de nouveau token) — l'auto-login
-        # prolonge la session existante, il ne crée pas une nouvelle session.
-        perform_login(
-          valid_user  = valid_user,
-          token_value = S3_save_cookie_valid[[1, "token_value"]],
-          input       = input,
-          session     = session
-        )
-
-        # Même logique qu'au login manuel : déclenche la bascule login → app.
-        session$userData$user_info$user_auth(valid_user$username)
-        session$userData$user_info$auth_status("in")
-
-      } else {
-
-        # Aucune session valide : pas de cookie, expiré, ou fingerprint différent.
-        # Important (P4) : ce NULL est FIABLE dès le premier passage. get_cookie()
-        # lit le cookie depuis session$request (en-tête HTTP) tant que
-        # input$cookies_ready n'est pas TRUE — or l'en-tête HTTP est présent dès
-        # le chargement de la page. Donc NULL = vraiment "non connecté", pas
-        # "cookies pas encore reçus" → on peut basculer en "out" sans flash.
-        session$userData$user_info$auth_status("out")
-      }
-    }
-  })
+  # ── Auto-login via cookie → server_auto_login() ───────────────────────────
+  server_auto_login(input, session, config_global, tr, just_logged_out)
 
 
   # ══════════════════════════════════════════════════════════════════════════

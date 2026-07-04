@@ -1,4 +1,4 @@
-# Tests des blocs serveur extraits (server_blocks.R, Phase D.3).
+# Tests des blocs serveur extraits (100_server_blocks.R, Phase D.3).
 #
 # Ces fonctions installent des observers → on les teste dans un contexte réactif
 # via shiny::testServer() : il fournit une MockShinySession, on simule des inputs
@@ -124,6 +124,59 @@ test_that("server_login : login réussi bascule vers l'app", {
       expect_true(invalidated)      # cookie_validator_delete appelé
       expect_equal(ua(),  "alice")  # user_auth ← username
       expect_equal(as_(), "in")     # auth_status ← "in" (bascule app, P4)
+    }
+  )
+})
+
+# ── server_auto_login() (intégration, backend local) ─────────────────────────
+
+test_that("server_auto_login : cookie valide → reconnexion (user_auth + auth_status in)", {
+  cfg <- local_login_config()   # backend local + user alice (userID 7)
+  jlo <- mock_reactiveval(FALSE)
+  ua  <- mock_reactiveval(NULL)
+  as_ <- mock_reactiveval("checking")
+  login_done <- FALSE
+
+  local_mocked_bindings(
+    cookie_auto_login = function(input, session) {
+      data.frame(token_value = "tok-abc", username = "alice", stringsAsFactors = FALSE)
+    },
+    perform_login = function(valid_user, token_value, input, session) { login_done <<- TRUE; invisible(NULL) }
+  )
+  assign("sessions", new.env(parent = emptyenv()), envir = globalenv())
+  withr::defer(rm(list = "sessions", envir = globalenv()))
+
+  shiny::testServer(
+    function(input, output, session) {
+      session$userData$user_info <- list(user_auth = ua, auth_status = as_)
+      server_auto_login(input, session, cfg, identity, jlo)
+    },
+    {
+      session$flushReact()          # force l'observe() (aucune dépendance réactive)
+      expect_true(login_done)       # perform_login appelé (session prolongée)
+      expect_equal(ua(),  "alice")  # user_auth ← username
+      expect_equal(as_(), "in")     # bascule vers l'app
+    }
+  )
+})
+
+test_that("server_auto_login : pas de cookie valide → auth_status out", {
+  cfg <- local_login_config()
+  jlo <- mock_reactiveval(FALSE)
+  ua  <- mock_reactiveval(NULL)
+  as_ <- mock_reactiveval("checking")
+
+  local_mocked_bindings(cookie_auto_login = function(input, session) NULL)
+
+  shiny::testServer(
+    function(input, output, session) {
+      session$userData$user_info <- list(user_auth = ua, auth_status = as_)
+      server_auto_login(input, session, cfg, identity, jlo)
+    },
+    {
+      session$flushReact()
+      expect_null(ua())             # pas de reconnexion
+      expect_equal(as_(), "out")    # bascule vers le login (P4)
     }
   )
 })
