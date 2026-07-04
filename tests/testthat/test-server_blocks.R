@@ -42,3 +42,88 @@ test_that("server_language : changer input$select_idioma met à jour idioma", {
 # server_client_ip : test d'observer différé — il dépend de
 # session$clientData$url_hostname, peu commode à simuler avec MockShinySession,
 # et c'est du wiring trivial autour de fetch_client_ip().
+
+
+# ── server_login() (intégration, backend local) ──────────────────────────────
+
+# config_global local avec un utilisateur de test (aucun host restreint).
+local_login_config <- function() {
+  user_df <- data.frame(
+    userID           = 7L,
+    username         = "alice",
+    hash_password    = "hash-x",
+    role             = "user",
+    active           = TRUE,
+    expire_date      = as.Date(NA),
+    dev_access       = FALSE,
+    inactivity_delay = 30,
+    stringsAsFactors = FALSE
+  )
+  list(protegR2 = list(
+    user_config_backend = "local",
+    local_users_auth    = user_df,
+    security            = list()   # pas de restricted_hosts, seuils par défaut
+  ))
+}
+
+test_that("server_login : mauvais mot de passe → alerte + compteur d'échecs, pas de bascule", {
+  cfg     <- local_login_config()
+  lf      <- mock_reactiveval(list(count = 0, locked_until = NULL))
+  jlo     <- mock_reactiveval(FALSE)
+  ua      <- mock_reactiveval(NULL)
+  alerted <- FALSE
+
+  local_mocked_bindings(
+    password_verify = function(hash, pw) FALSE,                       # mauvais mdp
+    sendSweetAlert  = function(...) { alerted <<- TRUE; invisible(NULL) }
+  )
+
+  shiny::testServer(
+    function(input, output, session) {
+      session$userData$user_info <- list(user_auth = ua)
+      server_login(input, session, cfg, identity, lf, jlo)
+    },
+    {
+      session$setInputs(username = "alice", password = "wrong", login = 1)
+
+      expect_true(alerted)          # alerte "identifiants invalides"
+      expect_equal(lf()$count, 1)   # compteur d'échecs incrémenté
+      expect_null(ua())             # pas de bascule (user_auth reste NULL)
+    }
+  )
+})
+
+test_that("server_login : login réussi bascule vers l'app", {
+  cfg <- local_login_config()
+  lf  <- mock_reactiveval(list(count = 0, locked_until = NULL))
+  jlo <- mock_reactiveval(FALSE)
+  ua  <- mock_reactiveval(NULL)
+  as_ <- mock_reactiveval("checking")
+
+  login_done  <- FALSE
+  invalidated <- FALSE
+  local_mocked_bindings(
+    password_verify         = function(hash, pw) TRUE,               # bon mdp
+    perform_login           = function(valid_user, token_value, input, session) { login_done <<- TRUE; invisible(NULL) },
+    cookie_validator_delete = function(users, session, except = NULL, user_ids = NULL) { invalidated <<- TRUE; invisible(NULL) }
+  )
+
+  # server_login fait sessions[[session$token]] <- ... → global requis.
+  assign("sessions", new.env(parent = emptyenv()), envir = globalenv())
+  withr::defer(rm(list = "sessions", envir = globalenv()))
+
+  shiny::testServer(
+    function(input, output, session) {
+      session$userData$user_info <- list(user_auth = ua, auth_status = as_)
+      server_login(input, session, cfg, identity, lf, jlo)
+    },
+    {
+      session$setInputs(username = "alice", password = "secret", login = 1)
+
+      expect_true(login_done)       # perform_login appelé
+      expect_true(invalidated)      # cookie_validator_delete appelé
+      expect_equal(ua(),  "alice")  # user_auth ← username
+      expect_equal(as_(), "in")     # auth_status ← "in" (bascule app, P4)
+    }
+  )
+})
