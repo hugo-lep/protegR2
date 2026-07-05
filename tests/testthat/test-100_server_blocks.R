@@ -218,3 +218,162 @@ test_that("server_render_main : auth_status 'in' → app (layout + bouton logout
   expect_match(html, "MARQUEUR-APP", all = FALSE)   # layout du projet rendu
   expect_match(html, "logout",       all = FALSE)   # bouton logout core présent
 })
+
+# ── server_url_restore() (sauvegarde ?page= dans l'URL) ───────────────────────
+
+test_that("server_url_restore : navigation → ?page= écrit dans l'URL (si connecté)", {
+  ua <- mock_reactiveval("alice")   # utilisateur connecté
+  captured_url <- NULL
+  local_mocked_bindings(
+    updateQueryString = function(query, mode = "replace", session = NULL) {
+      captured_url <<- query; invisible(NULL)
+    }
+  )
+
+  shiny::testServer(
+    function(input, output, session) {
+      session$userData$user_info <- list(user_auth = ua)
+      server_url_restore(input, session)
+    },
+    {
+      session$setInputs(nav_tab = "finance")
+      expect_equal(captured_url, "?page=finance")
+    }
+  )
+})
+
+test_that("server_url_restore : rien n'est écrit si l'utilisateur n'est pas connecté", {
+  ua <- mock_reactiveval(NULL)   # non connecté → req() bloque
+  called <- FALSE
+  local_mocked_bindings(
+    updateQueryString = function(query, mode = "replace", session = NULL) {
+      called <<- TRUE; invisible(NULL)
+    }
+  )
+
+  shiny::testServer(
+    function(input, output, session) {
+      session$userData$user_info <- list(user_auth = ua)
+      server_url_restore(input, session)
+    },
+    {
+      session$setInputs(nav_tab = "finance")
+      expect_false(called)
+    }
+  )
+})
+
+# ── server_theme() (mode dark/light) ─────────────────────────────────────────
+
+# config_global minimal pour le thème : light_dark activé + backend config_user.
+cfg_theme <- function(backend = "postgres") {
+  list(protegR2 = list(light_dark = TRUE, user_config_backend = backend))
+}
+
+test_that("server_theme : le toggle bascule dark → light et persiste la préférence", {
+  cfg   <- cfg_theme("postgres")     # backend != none → persistance
+  ua    <- mock_reactiveval("alice") # utilisateur connecté
+  saved <- NULL
+
+  # get_user_config lu par les deux observers ; set_user_config capture la persistance.
+  local_mocked_bindings(
+    get_user_config = function(session) list(protegr2 = list(dark_mode = "dark")),
+    set_user_config = function(config, session) { saved <<- config; invisible(NULL) }
+  )
+
+  shiny::testServer(
+    function(input, output, session) {
+      session$userData$user_info         <- list(user_auth = ua)
+      session$userData$dark_mode_ready   <- TRUE     # déverrouille le toggle (guard)
+      session$userData$dark_mode_applied <- "dark"   # état courant
+      server_theme(input, session, cfg)
+    },
+    {
+      # ignoreInit = TRUE avale le 1er événement non-NULL : on pose d'abord l'état
+      # initial du bouton (= 0, avalé), puis le clic (= 1) déclenche UNE bascule.
+      session$setInputs(dark_mode_toggle = 0)         # état initial (avalé par ignoreInit)
+      session$setInputs(dark_mode_toggle = 1)         # clic effectif sur le toggle
+
+      expect_equal(session$userData$dark_mode_applied, "light") # bascule dark → light
+      expect_equal(saved$protegr2$dark_mode, "light")           # préférence persistée
+    }
+  )
+})
+
+test_that("server_theme : le toggle ne persiste rien en backend local", {
+  cfg <- cfg_theme("local")          # backend local → pas d'écriture config_user
+  ua  <- mock_reactiveval("alice")
+  set_called <- FALSE
+
+  local_mocked_bindings(
+    get_user_config = function(session) list(protegr2 = list(dark_mode = "dark")),
+    set_user_config = function(config, session) { set_called <<- TRUE; invisible(NULL) }
+  )
+
+  shiny::testServer(
+    function(input, output, session) {
+      session$userData$user_info         <- list(user_auth = ua)
+      session$userData$dark_mode_ready   <- TRUE
+      session$userData$dark_mode_applied <- "dark"
+      server_theme(input, session, cfg)
+    },
+    {
+      # Même précaution ignoreInit que le test précédent.
+      session$setInputs(dark_mode_toggle = 0)   # état initial (avalé par ignoreInit)
+      session$setInputs(dark_mode_toggle = 1)   # clic effectif
+
+      expect_equal(session$userData$dark_mode_applied, "light") # bascule appliquée
+      expect_false(set_called)                                  # aucune persistance en local
+    }
+  )
+})
+
+test_that("server_theme : au login, la préférence sauvegardée est lue", {
+  # La restauration s'exécute quand user_auth() est non-NULL (ici dès l'init,
+  # ignoreNULL = TRUE). On vérifie l'effet SYNCHRONE robuste : la préférence est
+  # lue. La pose de data-bs-theme et le déverrouillage du toggle se font dans un
+  # session$onFlushed() (testé manuellement en intégration, pas ici).
+  cfg       <- cfg_theme("s3")
+  ua        <- mock_reactiveval("alice")   # non-NULL à l'init → déclenche la restauration
+  pref_read <- FALSE
+
+  local_mocked_bindings(
+    get_user_config = function(session) {
+      pref_read <<- TRUE
+      list(protegr2 = list(dark_mode = "light"))
+    }
+  )
+
+  shiny::testServer(
+    function(input, output, session) {
+      session$userData$user_info <- list(user_auth = ua)
+      server_theme(input, session, cfg)
+    },
+    {
+      session$flushReact()          # force l'exécution de l'observeEvent d'init
+      expect_true(pref_read)        # la préférence dark/light a bien été lue
+    }
+  )
+})
+
+test_that("server_theme : rien ne se déclenche si light_dark est désactivé", {
+  # light_dark = FALSE → req(isTRUE(...)) coupe la restauration : aucune lecture.
+  cfg       <- list(protegR2 = list(light_dark = FALSE, user_config_backend = "s3"))
+  ua        <- mock_reactiveval("alice")
+  pref_read <- FALSE
+
+  local_mocked_bindings(
+    get_user_config = function(session) { pref_read <<- TRUE; list() }
+  )
+
+  shiny::testServer(
+    function(input, output, session) {
+      session$userData$user_info <- list(user_auth = ua)
+      server_theme(input, session, cfg)
+    },
+    {
+      session$flushReact()
+      expect_false(pref_read)       # light_dark désactivé → pas de lecture
+    }
+  )
+})

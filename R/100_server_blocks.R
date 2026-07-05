@@ -420,3 +420,153 @@ server_render_main <- function(output, session, tr, .login_ui, .load_modules_UIs
       )
   })
 }
+
+
+#' Observer de sauvegarde de la page active dans l'URL
+#'
+#' À chaque navigation (input$nav_tab), écrit `?page=<panel>` dans l'URL
+#' (mode "push" → le bouton "précédent" du navigateur fonctionne), pour restaurer
+#' la page au refresh ou après un auto-login. `req(user_auth())` : uniquement si
+#' l'utilisateur est connecté (sur la page de login, input$nav_tab n'existe pas).
+#'
+#' @param input,session Contexte Shiny.
+#'
+#' @importFrom shiny observeEvent req updateQueryString
+#' @noRd
+server_url_restore <- function(input, session) {
+  observeEvent(input$nav_tab, {
+    req(session$userData$user_info$user_auth())
+    updateQueryString(
+      paste0("?page=", input$nav_tab),
+      mode    = "push",
+      session = session
+    )
+  })
+}
+
+
+#' Observers du mode dark/light (restauration au login + bascule au toggle)
+#'
+#' Deux observers travaillant de concert autour de session$userData$dark_mode_applied
+#' (source de vérité serveur) et session$userData$dark_mode_ready (guard anti-écrasement) :
+#'
+#'   1. Restauration au login — observeEvent(user_auth(), ignoreNULL = TRUE) : lit la
+#'      préférence sauvegardée (get_user_config), puis dans onFlushed (une fois le
+#'      template rendu) pose data-bs-theme via sendCustomMessage, synchronise l'icône
+#'      du bouton, et déverrouille le toggle (dark_mode_ready = TRUE).
+#'   2. Bascule au clic — observeEvent(input$dark_mode_toggle, ignoreInit = TRUE) :
+#'      calcule le mode inverse du mode courant, l'applique côté client, bascule l'icône,
+#'      et persiste la préférence dans config_user (si backend s3/postgres).
+#'
+#' La bascule est 100% côté client via l'attribut data-bs-theme (aucun
+#' session$setCurrentTheme) → pas de conflit avec les modals Bootstrap.
+#'
+#' @param input,session Contexte Shiny.
+#' @param config_global Configuration globale (flag light_dark, backend config_user).
+#'
+#' @importFrom shiny observeEvent req icon updateActionButton
+#' @importFrom rlang %||%
+#' @noRd
+server_theme <- function(input, session, config_global) {
+
+  # ── Restauration du mode dark/light au login ──────────────────────────────
+  #
+  # Se déclenche quand user_auth() passe de NULL à une valeur (login manuel
+  # ou auto-login). ignoreNULL = TRUE garantit qu'il ne s'exécute pas au
+  # démarrage ni au logout.
+  #
+  # Pourquoi onFlushed() ?
+  #   observeEvent s'exécute AVANT renderUI dans un même flush. Le handler JS
+  #   'set_data_bs_theme' existe dès le chargement de la page (déclaré dans
+  #   protegR2_ui), donc on peut l'appeler immédiatement — mais on attend quand
+  #   même le flush pour que le template soit rendu et que le bouton toggle soit
+  #   present dans le DOM avant l'updateActionButton().
+  #
+  # Flux :
+  #   1. user_auth() change → observeEvent s'exécute
+  #   2. get_user_config() lit la préférence (avant onFlushed — évite une
+  #      lecture réseau dans le callback)
+  #   3. Shiny flush → renderUI rend le template (bouton toggle visible)
+  #   4. onFlushed → sendCustomMessage pose data-bs-theme + updateActionButton
+  #   5. dark_mode_ready = TRUE → le toggle observer est déverrouillé
+  observeEvent(session$userData$user_info$user_auth(), ignoreNULL = TRUE, {
+    req(isTRUE(config_global$protegR2$light_dark))
+
+    # Lire AVANT le onFlushed — lecture réseau (S3/postgres) à éviter dans le callback.
+    mode <- get_user_config(session)$protegr2$dark_mode %||% "dark"
+
+    session$onFlushed(function() {
+
+      # Poser data-bs-theme sur <html> — le CSS de theme_avn s'adapte instantanément,
+      # sans rechargement de feuille CSS ni setCurrentTheme().
+      session$sendCustomMessage("set_data_bs_theme", mode)
+
+      # Synchroniser l'icône du bouton toggle avec le mode restauré.
+      # Convention : l'icône représente l'ACTION à venir, pas l'état courant.
+      #   mode sombre → circle-half-stroke (« cliquer pour passer en clair »)
+      #   mode clair  → moon               (« cliquer pour passer en sombre »)
+      updateActionButton(
+        session, "dark_mode_toggle",
+        icon = if (mode == "dark") icon("circle-half-stroke") else icon("moon")
+      )
+
+      # Mémoriser le mode courant côté serveur — source de vérité pour le toggle.
+      session$userData$dark_mode_applied <- mode
+      # Libérer le toggle observer maintenant que la restauration est terminée.
+      session$userData$dark_mode_ready <- TRUE
+
+    }, once = TRUE)
+  })
+
+
+  # ── Bascule du mode dark/light au clic du toggle ─────────────────────────
+  #
+  # Le toggle est un simple actionButton : input$dark_mode_toggle est un COMPTEUR
+  # de clics (entier croissant), PAS la valeur "dark"/"light". Le mode courant
+  # est mémorisé dans session$userData$dark_mode_applied (source de vérité) ;
+  # chaque clic calcule simplement l'inverse.
+  #
+  # ignoreInit = TRUE : évite un clic fantôme au rendu initial du bouton.
+  # Pas besoin de onFlushed() : le template est déjà rendu quand l'utilisateur clique.
+  #
+  # Flux :
+  #   1. clic → input$dark_mode_toggle s'incrémente
+  #   2. on calcule le mode inverse du mode courant
+  #   3. sendCustomMessage pose data-bs-theme → CSS s'adapte instantanément
+  #   4. updateActionButton() bascule l'icône
+  #   5. la préférence est persistée dans config_user (S3 ou postgres)
+  observeEvent(input$dark_mode_toggle, ignoreInit = TRUE, {
+    # Guard : ne rien faire pendant la fenêtre de restauration au login.
+    # dark_mode_ready passe à TRUE à la fin du onFlushed (voir bloc ci-dessus).
+    req(isTRUE(session$userData$dark_mode_ready))
+    req(session$userData$user_info$user_auth())
+    req(isTRUE(config_global$protegR2$light_dark))
+
+    # Mode inverse de l'état courant. Défaut "dark" si jamais initialisé.
+    current <- session$userData$dark_mode_applied %||% "dark"
+    mode    <- if (current == "dark") "light" else "dark"
+    session$userData$dark_mode_applied <- mode
+
+    # Changer l'attribut data-bs-theme sur <html> — la feuille CSS theme_avn
+    # est déjà chargée et réagit instantanément. Aucun swap de fichier CSS,
+    # aucun conflit avec les modals, aucune limite de version Bootstrap.
+    session$sendCustomMessage("set_data_bs_theme", mode)
+
+    # Basculer l'icône : représente l'ACTION à venir, pas l'état courant.
+    #   mode dark  → circle-half-stroke (« cliquer pour passer en clair »)
+    #   mode light → moon               (« cliquer pour passer en sombre »)
+    updateActionButton(
+      session, "dark_mode_toggle",
+      icon = if (mode == "dark") icon("circle-half-stroke") else icon("moon")
+    )
+
+    # Persister la préférence dans config_user (seulement si backend configuré).
+    # Un clic = exactement un passage ici (compteur), donc une seule écriture.
+    if ((config_global$protegR2$user_config_backend %||% "none") %in% c("s3", "postgres")) {
+      cfg <- get_user_config(session) %||% list()
+      if (is.null(cfg$protegr2)) cfg$protegr2 <- list()
+      cfg$protegr2$dark_mode <- mode
+      set_user_config(cfg, session)
+    }
+  })
+}
