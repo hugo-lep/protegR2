@@ -570,3 +570,92 @@ server_theme <- function(input, session, config_global) {
     }
   })
 }
+
+
+#' Observers de maintien et de contrôle de la session (2 observers)
+#'
+#' Regroupe les deux mécanismes périodiques qui gardent la session cohérente.
+#' Le branchement backend (postgres/local/S3) est délégué aux helpers de modèle
+#' session_is_valid() / session_token_exists() (model_session.R) — ces deux
+#' fonctions installent des timers (throttle/invalidateLater) donc restent dans
+#' l'observer, mais la logique de stockage testable en est sortie.
+#'
+#'   1. Refresh d'activité — observeEvent throttlé sur TOUS les inputs : tant que
+#'      l'utilisateur interagit, prolonge l'expiration (cookie_set_user). Si la
+#'      session n'est plus valide (session_is_valid FALSE), déconnecte.
+#'   2. Contrôle du token toutes les N secondes — observe + invalidateLater :
+#'      détecte qu'un autre login a invalidé ce token (Option B) et déconnecte
+#'      avec un popup côté client (forceDisconnect).
+#'
+#' @param input,session Contexte Shiny.
+#' @param config_global Configuration globale (seuils de sécurité, backend).
+#' @param just_logged_out reactiveVal — bloque l'auto-login pendant la déconnexion.
+#'
+#' @importFrom shiny observe observeEvent reactive req invalidateLater reactiveValuesToList throttle
+#' @importFrom magrittr %>%
+#' @importFrom rlang %||%
+#' @noRd
+server_session_checks <- function(input, session, config_global, just_logged_out) {
+
+  # ── 1. Refresh d'activité (throttlé) ───────────────────────────────────────
+  #
+  # reactive(reactiveValuesToList(input)) écoute TOUS les inputs. throttle()
+  # limite la cadence : au maximum une exécution toutes les cookie_throttle_ms
+  # (défaut 240 000 ms = 4 min), pour ne pas bombarder le stockage à chaque
+  # frappe. throttle (leading edge, réagit vite) ≠ debounce (trailing edge).
+  # throttle() évalue son argument une seule fois → on l'extrait d'abord.
+  cookie_throttle_ms <- config_global$protegR2$security$cookie_throttle_ms %||% 240000
+  throttled_inputs   <- reactive(reactiveValuesToList(input)) %>% throttle(cookie_throttle_ms)
+
+  observeEvent(throttled_inputs(), {
+
+    # Ne s'exécute que si connecté (sinon on refresh à chaque frappe sur le login).
+    req(session$userData$user_info$user_auth())
+
+    now <- Sys.time()
+
+    # session_is_valid() = présence + expiration selon le backend (model_session.R).
+    if (!session_is_valid(session, now)) {
+      # Token disparu/expiré (autre login détecté) → déconnexion.
+      just_logged_out(TRUE)
+      session$userData$user_info$user_auth(NULL)
+      session$userData$user_info$auth_status("out")   # P4 : renderUI lit auth_status
+    } else {
+      # Session valide : prolonger l'expiration (cookie_set_user gère les backends).
+      cookie_set_user(input, session)
+      session$userData$timestamp_cookie_reset(now)
+    }
+  })
+
+
+  # ── 2. Contrôle du token toutes les N secondes (Option B) ──────────────────
+  #
+  # observe + invalidateLater : première exécution immédiate quand user_auth()
+  # passe non-NULL (le token vient d'être écrit → présent), puis ré-exécution
+  # toutes les token_check_interval_s secondes (défaut 45s). req() stoppe le
+  # cycle si l'utilisateur se déconnecte.
+  #
+  # Pourquoi vérifier le stockage et non get_cookie() ? input$cookies est une
+  # snapshot figée au chargement de la page : juste après un login, il serait
+  # vide → fausse déconnexion. Le stockage serveur, lui, est toujours cohérent.
+  observe({
+    req(session$userData$user_info$user_auth())
+    token_check_ms <- (config_global$protegR2$security$token_check_interval_s %||% 45) * 1000
+    invalidateLater(token_check_ms)
+
+    req(session$userData$user_info$token_value)
+
+    # session_token_exists() = présence du token selon le backend (model_session.R).
+    # Si absent (autre login → cookie_validator_delete l'a supprimé, ou expiration),
+    # on coupe la session courante SANS perform_logout (pas d'appels lourds ici).
+    if (!session_token_exists(session)) {
+      # Ordre : bloquer l'auto-login → popup → basculer vers le login.
+      just_logged_out(TRUE)
+      session$sendCustomMessage("forceDisconnect", list(
+        message = "Votre session a ete ouverte sur un autre appareil. Vous avez ete deconnecte."
+      ))
+      session$userData$user_info$user_auth(NULL)
+      session$userData$user_info$auth_status("out")   # P4 : renderUI lit auth_status
+    }
+  })
+}

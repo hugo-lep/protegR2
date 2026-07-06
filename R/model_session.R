@@ -413,3 +413,104 @@ cookie_validator_delete <- function(users, session, except = NULL, user_ids = NU
     }
   }
 }
+
+
+#' La session courante est-elle encore valide (présente ET non expirée) ?
+#'
+#' @description
+#' Interroge le stockage de session pour le token courant et vérifie qu'il
+#' existe ET n'est pas expiré. Utilisé par le refresh d'activité
+#' (server_session_checks) : si invalide, on déconnecte ; sinon on prolonge.
+#'
+#' Le branchement backend est extrait ici (plutôt que dans l'observer) pour être
+#' unit-testable sans `testServer` (throttle/invalidateLater rendent l'observer
+#' pénible à tester). Toutes les entrées viennent de `session` (config_global,
+#' pool, token, userID déjà stockés dans session$userData au démarrage).
+#'
+#' @param session Session Shiny.
+#' @param now Instant de référence pour la comparaison d'expiration (défaut
+#'   \code{Sys.time()}) — paramétrable pour des tests déterministes.
+#'
+#' @return TRUE si la session est présente et non expirée, FALSE sinon.
+#'
+#' @importFrom DBI dbGetQuery
+#' @importFrom s3db s3exist_HL s3readRDS_HL
+#' @importFrom dplyr pull
+#' @importFrom magrittr %>%
+#' @importFrom rlang %||%
+#'
+#' @noRd
+session_is_valid <- function(session, now = Sys.time()) {
+
+  backend     <- session$userData$config_global$protegR2$user_config_backend %||% "none"
+  pool        <- session$userData$pool
+  token_value <- session$userData$user_info$token_value
+
+  if (backend == "postgres" && !is.null(pool)) {
+    # Une ligne exactement ET expiration future.
+    result <- DBI::dbGetQuery(pool,
+      "SELECT expiration FROM protegr2.sessions WHERE token_value = $1",
+      list(token_value)
+    )
+    nrow(result) == 1 && result$expiration[1] > now
+
+  } else if (backend == "local") {
+    # Vérification en mémoire — aucun appel réseau.
+    exists(token_value, envir = .local_sessions) &&
+      .local_sessions[[token_value]]$expiration > now
+
+  } else {
+    # S3 : chemin session/{userID}__{token}.rds — présence + expiration (>= now).
+    user_id   <- session$userData$user_info$valid_user()$userID
+    file_path <- paste0("session/", user_id, "__", token_value, ".rds")
+    s3exist_HL(object = file_path) &&
+      s3readRDS_HL(object = file_path) %>% pull(expiration) >= now
+  }
+}
+
+
+#' Le token de session courant existe-t-il encore côté serveur ?
+#'
+#' @description
+#' Vérifie la SEULE présence du token (mécanisme Option B : détecter qu'un autre
+#' login a supprimé ce token). Utilisé par la vérification périodique 45s
+#' (server_session_checks). Distinct de \code{session_is_valid()} : côté postgres
+#' on ne vérifie ici QUE l'existence (COUNT), pas l'expiration — comportement
+#' historique volontaire (l'expiration postgres est gérée par le refresh). Local
+#' vérifie aussi l'expiration (comme à l'origine) ; S3 vérifie la seule présence.
+#'
+#' @param session Session Shiny.
+#'
+#' @return TRUE si le token existe encore, FALSE sinon.
+#'
+#' @importFrom DBI dbGetQuery
+#' @importFrom s3db s3exist_HL
+#' @importFrom rlang %||%
+#'
+#' @noRd
+session_token_exists <- function(session) {
+
+  backend     <- session$userData$config_global$protegR2$user_config_backend %||% "none"
+  pool        <- session$userData$pool
+  token_value <- session$userData$user_info$token_value
+
+  if (backend == "postgres" && !is.null(pool)) {
+    # Présence seule (COUNT) — pas de filtre d'expiration (comportement historique).
+    result <- DBI::dbGetQuery(pool,
+      "SELECT COUNT(*) AS n FROM protegr2.sessions WHERE token_value = $1",
+      list(token_value)
+    )
+    result$n > 0
+
+  } else if (backend == "local") {
+    # En mémoire — présent et non expiré.
+    exists(token_value, envir = .local_sessions) &&
+      .local_sessions[[token_value]]$expiration > Sys.time()
+
+  } else {
+    # S3 : simple existence du fichier session/{userID}__{token}.rds.
+    user_id   <- session$userData$user_info$valid_user()$userID
+    file_path <- paste0("session/", user_id, "__", token_value, ".rds")
+    s3exist_HL(object = file_path)
+  }
+}

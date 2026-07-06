@@ -393,3 +393,96 @@ test_that("cookie_auto_login (S3) retourne NULL si le fichier n'existe pas", {
 
   expect_null(cookie_auto_login(input = NULL, session = full_session("s3")))
 })
+
+# ── session_is_valid() — présence + expiration selon backend ─────────────────
+# Extraite du refresh d'activité (server_session_checks). full_session() fournit
+# token_value = "tok1", userID = 7L, backend/pool paramétrables.
+
+test_that("session_is_valid (local) : TRUE si présente et non expirée", {
+  seed_local_sessions(list(tok1 = list(username = "alice", expiration = Sys.time() + 3600)))
+  expect_true(session_is_valid(full_session("local")))
+})
+
+test_that("session_is_valid (local) : FALSE si expirée", {
+  seed_local_sessions(list(tok1 = list(username = "alice", expiration = Sys.time() - 10)))
+  expect_false(session_is_valid(full_session("local")))
+})
+
+test_that("session_is_valid (local) : FALSE si absente", {
+  seed_local_sessions(list())   # aucun token
+  expect_false(session_is_valid(full_session("local")))
+})
+
+test_that("session_is_valid (postgres) : TRUE si une ligne future, FALSE sinon", {
+  captured <- NULL
+  local_mocked_bindings(
+    dbGetQuery = function(conn, statement, params = NULL) {
+      captured <<- params
+      data.frame(expiration = Sys.time() + 3600)
+    },
+    .package = "DBI"
+  )
+  expect_true(session_is_valid(full_session("postgres", pool = fake_pool())))
+  expect_equal(captured, list("tok1"))   # requête paramétrée par le token
+
+  # Ligne expirée → FALSE
+  local_mocked_bindings(
+    dbGetQuery = function(conn, statement, params = NULL) data.frame(expiration = Sys.time() - 10),
+    .package = "DBI"
+  )
+  expect_false(session_is_valid(full_session("postgres", pool = fake_pool())))
+})
+
+test_that("session_is_valid (S3) : lit session/{userID}__{token}.rds et compare l'expiration", {
+  checked <- NULL
+  local_mocked_bindings(
+    s3exist_HL  = function(object) { checked <<- object; TRUE },
+    s3readRDS_HL = function(object) data.frame(expiration = Sys.time() + 3600)
+  )
+  expect_true(session_is_valid(full_session("s3")))
+  expect_equal(checked, "session/7__tok1.rds")
+})
+
+test_that("session_is_valid (S3) : FALSE si le fichier n'existe pas (sans le lire)", {
+  local_mocked_bindings(
+    s3exist_HL  = function(object) FALSE,
+    s3readRDS_HL = function(object) stop("ne doit pas etre lu si le fichier est absent")
+  )
+  expect_false(session_is_valid(full_session("s3")))   # court-circuit && avant s3readRDS
+})
+
+# ── session_token_exists() — présence du token selon backend ─────────────────
+# Extraite de la vérification périodique 45s (Option B). Distinct de
+# session_is_valid : postgres ne vérifie QUE l'existence (COUNT).
+
+test_that("session_token_exists (local) : présent et non expiré → TRUE", {
+  seed_local_sessions(list(tok1 = list(username = "alice", expiration = Sys.time() + 3600)))
+  expect_true(session_token_exists(full_session("local")))
+})
+
+test_that("session_token_exists (local) : absent → FALSE", {
+  seed_local_sessions(list())
+  expect_false(session_token_exists(full_session("local")))
+})
+
+test_that("session_token_exists (postgres) : COUNT > 0 → TRUE, sinon FALSE", {
+  local_mocked_bindings(
+    dbGetQuery = function(conn, statement, params = NULL) data.frame(n = 1L),
+    .package = "DBI"
+  )
+  expect_true(session_token_exists(full_session("postgres", pool = fake_pool())))
+
+  local_mocked_bindings(
+    dbGetQuery = function(conn, statement, params = NULL) data.frame(n = 0L),
+    .package = "DBI"
+  )
+  expect_false(session_token_exists(full_session("postgres", pool = fake_pool())))
+})
+
+test_that("session_token_exists (S3) : existence du fichier → TRUE/FALSE", {
+  local_mocked_bindings(s3exist_HL = function(object) TRUE)
+  expect_true(session_token_exists(full_session("s3")))
+
+  local_mocked_bindings(s3exist_HL = function(object) FALSE)
+  expect_false(session_token_exists(full_session("s3")))
+})
