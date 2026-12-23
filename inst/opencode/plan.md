@@ -338,6 +338,11 @@ onglet / reconnexion) → un GET S3 ~100-300ms par refresh, **même sur postgres
 
 > **⚠️ Prérequis** : relancer Phase 2.8 (tests) avant d'étendre le package d'auth.
 
+> **Indépendante du moteur de permissions** (roadmap) : cette phase porte sur les
+> **rôles** (`user`, `admin`, `super_admin`, `dev`), pas sur le système de
+> permissions granulaires (`has_permission` / tables `group_*`). Elle peut donc
+> avancer **sans attendre** le roadmap (phases B/C).
+
 > **Note** : les modules `mod_config_ui1/2/3/4` (`R/200_config.R`) n'ont pas été testés
 > depuis la migration bslib. Seuls les rôles `user` et `dev` ont été testés.
 

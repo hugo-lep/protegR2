@@ -148,6 +148,50 @@ if (!sodium::password_verify(hash, input$reconfirm_password)) {
 > limite le nombre de tentatives (réutilise un compteur court, ou un
 > `Sys.sleep()` avant de réautoriser).
 
+### 4.2 Tester ton module en isolation (sans l'app hôte)
+
+Pour **voir** ton module pendant le développement (UI, interactions) **sans
+installer le package dans un projet** ni démarrer toute l'auth protegR2, on monte
+une **mini-app Shiny de démonstration** dans ton propre package (ex.
+`dev/run_mod_explor.R`), en **simulant le strict minimum de `session$userData`**
+que le module consomme.
+
+Le principe : protegR2 n'est **pas** nécessaire. Dans l'app hôte c'est
+`protegR2_server()` qui peuple `session$userData` ; en test, tu le peux à la main.
+
+| Besoin du module | Clé(s) à injecter dans `session$userData` |
+|---|---|
+| Config de ton package | `config_global$monpackage` |
+| Accès S3 | `config_s3_location` (via `readRDS("inst/app/data/config_s3_location.rds")`) + `s3_connection_HL()` |
+| Identité de l'utilisateur | `user_info$valid_user` (reactiveVal), `user_info$user_role` (reactiveVal) |
+| Préférences / permissions | `config_user` (+ `config_global$protegR2$user_config_backend` et `user_info$valid_user` non-NULL) |
+| Traduction | `tr <- function(x) x` (neutralisé) ou `utilsHL::make_tr(i18n = i18n_db, lang = reactiveVal("fr"))` |
+
+```r
+# dev/run_mod_explor.R — démo du module sans app hôte protegR2
+library(shiny); library(bslib)
+devtools::load_all()
+
+userData <- list()
+userData$config_global$monpackage$tzone <- "Canada/Eastern"  # ce que ton module lit
+# ... injecter uniquement ce que le module consomme, rien de plus ...
+
+ui <- bslib::page_fluid(
+  theme = bslib::bs_theme(version = 5),
+  mod_<nom>_ui("explor")
+)
+server <- function(input, output, session) {
+  session$userData <- userData   # rôle de l'app hôte, joué à la main
+  mod_<nom>_server("explor", session)
+}
+shinyApp(ui, server)
+```
+
+> **Règle générale** : n'injecter que le minimum. Chaque clé non simulée doit
+> correspondre à une dépendance réelle du module ; inutile de reproduire tout
+> `user_info`/`auth_status` si le module ne s'en sert pas. Le pattern détaillé
+> vit dans `protegR2.md` §7 (conventions internes).
+
 ---
 
 ## 5. Système de permissions — le levier de contrôle d'accès
