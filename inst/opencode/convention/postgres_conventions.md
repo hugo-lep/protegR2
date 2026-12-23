@@ -1,4 +1,12 @@
-# Conventions PostgreSQL pour les projets protegR2
+# Conventions PostgreSQL — protegR2 (convention interne)
+
+> **Public visé : le développeur de `protegR2` et les agents de programmation qui
+> travaillent sur le package.** Ce document détaille l'infrastructure PostgreSQL
+> (nommage DB/schéma, schéma `protegr2`, credentials, SQL de création/migration).
+>
+> **Pour le projet hôte / package enfant** qui veut juste savoir comment créer ses
+> propres tables selon la convention, voir le document simplifié :
+> `inst/files_to_copy/conventions/postgres_convention.md`.
 
 ## Principe général
 
@@ -40,11 +48,19 @@ Instance PostgreSQL (VPS)
 
 Ce schéma est **identique dans toutes les DB**. Il est créé automatiquement par protegR2 lors de l'initialisation d'un projet postgres.
 
-> ⚠️ Tables à définir — section à compléter lors de l'implémentation de la Phase 5.
+Tables standards :
+- `protegr2.user_config` — préférences et permissions de l'utilisateur (JSONB, structuré par package).
+- `protegr2.group_permissions` — accords des groupes de permissions :
+  `group_name, package, module, permission` (une ligne = un accord ; pas de colonne
+  `access`, on ne stocke que les permissions accordées). Transverse aux packages.
+- `protegr2.group_members` — membres des groupes :
+  `group_name, username` (ajouter/retirer un membre = une ligne).
+- `protegr2.audit_log` — historique des connexions/déconnexions (optionnel).
 
-Tables prévues :
-- `protegr2.user_config` — préférences et config utilisateur propres au projet
-- `protegr2.audit_log` — historique des connexions/déconnexions (optionnel)
+> **Permissions** : les tables `group_permissions` et `group_members` sont des
+> données de **l'application** (le projet), transverses aux packages. Elles sont
+> **créées et gérées par protegR2** (générique), jamais par les packages
+> consommateurs. Voir `inst/opencode/roadmap.md` (architecture des permissions).
 
 ---
 
@@ -155,4 +171,5 @@ ALTER SCHEMA nom_package OWNER TO nom_user;
 
 ---
 
-*Document maintenu dans `inst/docs/postgres_conventions.md`*
+*Document maintenu dans `inst/opencode/convention/postgres_conventions.md`*
+*(version simplifiée pour le projet hôte : `inst/files_to_copy/conventions/postgres_convention.md`)*

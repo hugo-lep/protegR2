@@ -57,6 +57,10 @@ protegR2_init <- function() {
 #'   (\code{i18n_db.R}, \code{protegR2_login_ui.R}, \code{protegR2_load_modules_servers.R}).
 #'   \code{protegR2_load_modules_UIs.R} is NOT copied here -- use
 #'   \code{protegR2_init_layout()} to copy the right template.
+#' @param conventions Copy \emph{all} files of the package's
+#'   \code{inst/files_to_copy/conventions/} (contracts for consumer packages) into
+#'   the project's \code{inst/conventions/}. Generic: any file added to that
+#'   folder is picked up automatically, no code change needed.
 #'
 #' @return Nothing. Files are copied into the current project.
 #' @export
@@ -65,8 +69,10 @@ protegR2_init <- function() {
 #' if (interactive()) {
 #'   protegR2_init_project(background = TRUE, app = TRUE, R_files = TRUE)
 #'   protegR2_init_layout("sidebar")
+#'   protegR2_init_layout("sidebar")
 #' }
-protegR2_init_project <- function(background = FALSE, app = FALSE, R_files = FALSE) {
+protegR2_init_project <- function(background = FALSE, app = FALSE, R_files = FALSE,
+                                  conventions = FALSE) {
   source_dir <- system.file("files_to_copy", package = "protegR2")
   if (source_dir == "") stop("Le dossier 'inst/files_to_copy/' est introuvable dans le package.")
 
@@ -119,6 +125,32 @@ protegR2_init_project <- function(background = FALSE, app = FALSE, R_files = FAL
       if (ask_overwrite(from, to_dir)) {
         file.copy(from, to_dir, overwrite = TRUE)
         message("\u2705 Copie de ", basename(from), " \u2192 R/")
+      }
+    }
+  }
+
+  if (conventions) {
+    # Copie générique : on liste dynamiquement TOUS les fichiers du dossier
+    # files_to_copy/conventions/ (contrats pour les packages consommateurs).
+    # Comme la liste n'est pas codée en dur, ajouter un fichier à ce dossier ne
+    # demande aucune modification de code : il sera copié au prochain appel.
+    from_dir <- file.path(source_dir, "conventions")
+    if (!dir.exists(from_dir)) {
+      warning("Le dossier 'inst/files_to_copy/conventions/' est introuvable dans le package.")
+    } else {
+      conv_files <- list.files(from_dir, full.names = TRUE)
+
+      # Ne copier que les fichiers (pas les sous-dossiers) — même logique que R_files.
+      conv_files <- conv_files[!dir.exists(conv_files)]
+
+      to_dir <- file.path(getwd(), "inst", "conventions")
+      dir.create(to_dir, recursive = TRUE, showWarnings = FALSE)
+
+      for (from in conv_files) {
+        if (ask_overwrite(from, to_dir)) {
+          file.copy(from, to_dir, overwrite = TRUE)
+          message("\u2705 Copie de ", basename(from), " \u2192 inst/conventions/")
+        }
       }
     }
   }

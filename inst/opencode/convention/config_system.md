@@ -1,5 +1,17 @@
 # Système de configuration — protegR2
 
+> **Public visé : le développeur de `protegR2` et les agents de programmation qui
+> travaillent sur le package.** Ce document détaille le système de configuration
+> central `config_global` (structure, chargement, migration, initialisation).
+>
+> **Il n'est PAS destiné au package de modules consommateur** (ex. `logpage`,
+> `mbhlcore`) — un module Shiny ne touche pas à `config_global`, il lit
+> `session$userData$config_global`.
+>
+> La partie « Configuration multi-projets » (§ fin) concerne le **projet hôte**
+> (qui ajoute sa sous-liste `config_global$monpackage`) — pour les conventions du
+> projet hôte, voir `inst/files_to_copy/conventions/`.
+
 ## Vue d'ensemble
 
 `config_global` est la liste de configuration centrale de l'application. Elle
@@ -11,9 +23,8 @@ La structure est organisée **par package** : chaque package utilisé dans le
 projet possède sa propre sous-liste (`config_global$protegR2`, `config_global$OTP`,
 etc.). Cela évite les collisions de noms et rend les dépendances explicites.
 
-> ⚠️ **Migration en cours** — le code du package utilise encore les anciens noms
-> de champs (structure plate). La migration vers la nouvelle structure est planifiée
-> dans Phase 2.3d du fichier `inst/package_dev/plan.md`.
+> ⚠️ **Migration** — la restructuration de `config_global` est planifiée/validée
+> dans Phase 2.3d du fichier `inst/opencode/plan.md`.
 
 ---
 
@@ -57,9 +68,34 @@ config_global$protegR2 <- list(
     welcome_text   = NULL,           # Texte sous le titre (NULL = absent)
     logo_url       = NULL,           # Logo au-dessus du formulaire (NULL = absent)
     card_width_px  = 420             # Largeur max de la card de login (px)
-  )
+  ),
+
+  # ── Permissions & config utilisateur ──────────────────────────────────────
+  user_config_backend = "none",      # Où sont stockées config_user + tables group_*
+                                     # "none" | "s3" | "postgres" (ou "local" en test)
+  user_permissions    = FALSE,       # Activer le moteur de permissions granulaires ?
+                                     # FALSE = défaut : pas de build, has_permission() inutilisé
 )
 ```
+
+### Sous-structure des permissions
+
+Deux flags contrôlent le moteur de permissions (détails dans
+`inst/opencode/roadmap.md` — architecture décidée) :
+
+- **`user_permissions` (TRUE/FALSE)** — le **point d'activation**. Si `FALSE`
+  (défaut), aucun `build_user_permissions()`, `has_permission()` n'est pas utilisé,
+  aucune table `group_*` n'est créée. Si `TRUE`, protegR2 active le build au
+  login/refresh et l'UI admin des permissions.
+- **`user_config_backend`** — route **où vivent les données applicatives** : les
+  préférences `config_user` **et** les tables `group_permissions` /
+  `group_members`. Ces tables suivent le backend configuré (`s3` / `postgres` /
+  `local`) et restent transverses aux packages. Le **code** qui les lit/écrit vit
+  dans `protegR2` (générique), pas dans les packages consommateurs.
+
+Interdépendance : les tables `group_*` ne sont pertinentes que si
+`user_permissions = TRUE`. `user_config_backend` existe indépendamment (il gère
+aussi les préférences `config_user` sans permissions).
 
 ---
 
@@ -200,8 +236,8 @@ d'API et credentials sans risque d'exposition.
 |---|---|---|
 | Initialisation S3 | `R/protegR2_init.R` | `protegR2_init_config_global()` |
 | Chargement démarrage | `inst/files_to_copy/R/global.R` | `s3readRDS_HL("config_files/config_global.rds")` |
-| Capture session | `R/protegR2.R` | `session$userData$config_global <- config_global` |
-| Usage UI | `R/protegR2.R` | `protegR2_ui(config_global, ...)` |
+| Capture session | `R/100_protegR2_server.R` | `session$userData$config_global <- config_global` |
+| Usage UI | `R/100_protegR2_ui.R` | `protegR2_ui(config_global, ...)` |
 | Usage langue | `R/helpers_ui.R` | `protegr2_lang_dropdown(config_global, idioma)` |
 | Setup projet | `inst/files_to_copy/dev/01_protegR2_start.R` | Valeurs de démonstration |
 

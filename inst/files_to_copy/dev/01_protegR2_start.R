@@ -11,7 +11,8 @@
 library(protegR2)
 
 # Copie les fichiers de base dans le projet (ui.R, server.R, global.R, R/, www/)
-protegR2_init_project(background = TRUE, app = TRUE, R_files = TRUE)
+# conventions = TRUE copie les contrats pour packages consommateurs vers inst/conventions/
+protegR2_init_project(background = TRUE, app = TRUE, R_files = TRUE, conventions = TRUE)
 
 # Copie le template de navigation — choisir parmi :
 # "sidebar" | "navbar" | "fluid" | "fillable" | "fixed" | "sidebarHL"

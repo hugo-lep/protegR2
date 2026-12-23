@@ -14,8 +14,8 @@ le projet** (`protegR2_load_modules_UIs.R`). Chaque template possède son propre
 
 ```mermaid
 flowchart TD
-    UI["protegR2_ui()\ntagList neutre\nR/protegR2.R"]
-    Server["protegR2_server()\nrenderUI\nR/protegR2.R"]
+    UI["protegR2_ui()\ntagList neutre\nR/100_protegR2_ui.R"]
+    Server["protegR2_server()\nrenderUI\nR/100_protegR2_server.R + 100_server_blocks.R"]
     Login["protegR2_login_ui()\nR/ du projet"]
     Template["protegR2_load_modules_UIs()\nR/ du projet"]
     Controls["protegr2_layout_controls()\nprotegr2_lang_dropdown()\nR/helpers_ui.R"]
@@ -30,7 +30,7 @@ flowchart TD
 
 ## `protegR2_ui()` — le wrapper neutre
 
-**Fichier :** `R/protegR2.R`
+**Fichier :** `R/100_protegR2_ui.R`
 
 Retourne un `tagList()` et **non** un `page_*()`. Ce choix est délibéré : un
 `page_fluid()` wrapper ajouterait un `div.container-fluid` dans le DOM, créant
@@ -54,7 +54,7 @@ le thème Bootstrap dans `<head>` sans imposer de structure.
 
 ## `protegR2_server()` — le renderUI central
 
-**Fichier :** `R/protegR2.R`
+**Fichier :** `R/100_protegR2_server.R` (+ blocs réactifs dans `R/100_server_blocks.R`)
 
 `output$main_ui` est ré-exécuté à chaque changement de `user_auth()` :
 
@@ -181,8 +181,8 @@ Les templates sources sont dans `inst/files_to_copy/template_UIs_style/`.
 
 | Composant | Fichier | Symboles clés |
 |---|---|---|
-| Wrapper UI | `R/protegR2.R` | `protegR2_ui()` |
-| Orchestration serveur | `R/protegR2.R` | `protegR2_server()`, `output$main_ui` |
+| Wrapper UI | `R/100_protegR2_ui.R` | `protegR2_ui()` |
+| Orchestration serveur | `R/100_protegR2_server.R` + `R/100_server_blocks.R` | `protegR2_server()`, `output$main_ui` |
 | Utilitaires UI | `R/helpers_ui.R` | `protegr2_layout_controls()`, `protegr2_lang_dropdown()` |
 | Templates | `inst/files_to_copy/template_UIs_style/` | `sidebar.R`, `navbar.R`, `fluid.R`, `fixed.R`, `fillable.R`, `sidebarHL.R` |
 | Initialisation | `R/protegR2_init.R` | `protegR2_init_layout()` |

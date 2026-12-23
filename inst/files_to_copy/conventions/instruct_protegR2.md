@@ -80,9 +80,10 @@ L'app hôte bascule entre les modes clair et sombre en changeant l'attribut
 `data-bs-theme` sur `<html>` (Bootstrap 5.3 color modes). Le basculement est
 instantané, côté client, sans rechargement CSS.
 
-**Conséquence absolue :** ton module ne doit contenir **aucune couleur en dur**
-(ni en CSS, ni en style inline, ni dans des arguments de couleur). Utilise
-**exclusivement** les variables CSS Bootstrap, qui se réévaluent selon le mode :
+**Règle par défaut :** ton module ne doit contenir **aucune couleur en dur** pour
+l'**esthétique générale** (ni en CSS, ni en style inline, ni dans des arguments
+de couleur). Utilise **exclusivement** les variables CSS Bootstrap, qui se
+réévaluent selon le mode :
 
 - `var(--bs-body-bg)`, `var(--bs-body-color)`
 - `var(--bs-primary)`, `var(--bs-secondary)`
@@ -93,6 +94,13 @@ instantané, côté client, sans rechargement CSS.
 Si tu codes `#ffffff` ou `color: black`, le composant restera figé dans un seul
 mode et cassera l'autre. Pour les graphiques (ggplot/plotly), évite de fixer des
 fonds/textes en dur ou lis le mode courant si nécessaire.
+
+**Exception — couleurs sémantiques.** Si la couleur porte un **sens** (pas juste
+du décor), il est **correct** de la coder en dur : rouge = erreur/refus/suppression,
+vert = succès/accord, noir = texte principal, etc. Le sens fonctionnel prime sur
+la variabilité du thème. Règle de décision :
+- **Esthétique générale** (fond, accent décoratif, arrière-plan) → thème / CSS / `var(--bs-*)`.
+- **Sémantique** (état, statut, avertissement, validation) → peut être codée en dur.
 
 ---
 
@@ -105,7 +113,8 @@ protegR2 expose tout via `session$userData`. Depuis un `moduleServer`, le
 |---|---|
 | Langue active (reactiveVal) | `session$userData$idioma()` → `"fr"` / `"en"` / `"es"` |
 | Config globale (lecture) | `session$userData$config_global` |
-| Config utilisateur (perms + prefs) | `get_user_config(session)` |
+| Config utilisateur (perms + prefs) | `session$userData$config_user` |
+| Hash bcrypt de l'utilisateur courant | `session$userData$user_info$valid_user()$hash_password` |
 | Traductions | fonction `tr()` — si l'hôte la transmet au module, l'accepter en argument |
 
 - **Ne duplique pas** le rôle dans le module. Les 4 rôles
@@ -115,6 +124,30 @@ protegR2 expose tout via `session$userData`. Depuis un `moduleServer`, le
 - N'accède jamais à S3 ou à un pool directement pour l'auth : protegR2 gère ça.
   Pour les données métier, accède au stockage normalement (S3 via `s3db`).
 
+### 4.1 Ré-authentification (mot de passe pour une action sensible)
+
+Le hash bcrypt de l'utilisateur connecté est disponible dans
+`session$userData$user_info$valid_user()$hash_password`. Il permet d'implémenter
+une **re-demande du mot de passe** pour les actions sensibles (modifier des
+données critiques, accéder à des infos confidentielles) sans dépendre de protegR2
+ni faire d'appel réseau — `sodium` est une dépendance classique, pas protegR2 :
+
+```r
+# Dans un module (après avoir demandé le mot de passe dans un modal, ex. passwordInput)
+hash  <- session$userData$user_info$valid_user()$hash_password
+if (!sodium::password_verify(hash, input$reconfirm_password)) {
+  # refuser : mot de passe incorrect
+} else {
+  # accorder : action sensible autorisée
+}
+```
+
+> **Règle de sécurité** : le hash ne quitte **jamais** la session serveur. Ne le
+> mets pas dans un cookie, un input UI, une URL, ni ne le log/`print()`. Il est
+> en mémoire uniquement. Pour éviter le brute-force sur cette re-authentification,
+> limite le nombre de tentatives (réutilise un compteur court, ou un
+> `Sys.sleep()` avant de réautoriser).
+
 ---
 
 ## 5. Système de permissions — le levier de contrôle d'accès
@@ -123,15 +156,19 @@ C'est ici que se joue « qui peut quoi ». Le système est volontairement
 **flexible** et **propre à chaque package / module** : chaque package déclare ses
 propres permissions, et elles peuvent différer d'un module à l'autre.
 
-### 5.1 Déclarer un registre de permissions (responsabilité de TON package)
+### 5.1 Déclarer le catalogue de permissions (responsabilité de TON package)
 
-Ton package **exporte une liste nommée** décrivant toutes ses permissions. C'est
-la source de vérité et elle sert à générer dynamiquement les toggles de l'UI
-admin côté hôte.
+Ton package fournit un **catalogue** : la liste de toutes les permissions qu'il
+offre, regroupées **par module**. C'est la source de vérité — l'UI admin
+(du projet hôte) s'en sert pour générer les toggles, et protegR2 l'utilise pour
+valider qu'une clé existe.
+
+Le catalogue vit dans **`inst/data/permissions.rds`** de ton package (statique,
+versionné avec le package) :
 
 ```r
-#' @export
-<monpackage>_permissions <- list(
+# inst/data/permissions.rds
+list(
     <module> = list(
         can_view   = "Voir le module",
         can_export = "Exporter les données",
@@ -143,8 +180,16 @@ admin côté hôte.
 )
 ```
 
-**Règle d'or : ajoute la permission au registre AVANT de l'utiliser dans le
-code.** Une permission utilisée mais absente du registre est invisible pour
+- La **clé** d'une permission est `"<monpackage>.<module>.<permission>"`
+  (ex. `logpage.consultation.can_view`). C'est cette clé que protegR2 stocke
+  dans les groupes et que tu utilises dans les helpers.
+- La **valeur** (chaîne de description) sert à afficher un libellé lisible dans
+  l'UI admin. Elle peut être une clé i18n si tu veux la traduire.
+- `protegR2_permissions_init()` (appelé par l'app hôte au démarrage) lit les
+  catalogues de tous les packages et les rend disponibles.
+
+**Règle d'or : ajoute la permission au catalogue AVANT de l'utiliser dans le
+code.** Une permission utilisée mais absente du catalogue est invisible pour
 l'admin et restera donc à `NULL` (refus) pour tout le monde.
 
 ### 5.2 Vérifier une permission (dans le serveur du module)
@@ -152,7 +197,7 @@ l'admin et restera donc à `NULL` (refus) pour tout le monde.
 Lis `config_user` une fois, puis teste avec les helpers protegR2 :
 
 ```r
-config_user <- get_user_config(session)
+config_user <- session$userData$config_user
 
 # Gate d'affichage / de logique — TRUE si accordé, FALSE sinon (refus par défaut)
 if (has_permission(config_user, "<monpackage>", "<module>", "can_export")) {
@@ -170,25 +215,37 @@ has_permission(config_user, package, module, permission)      # -> TRUE / FALSE
 assert_permission(config_user, package, module, permission)   # -> erreur si refusé
 ```
 
-### 5.3 Sémantique des trois états
+### 5.3 Sémantique — ce qui arrive à `config_user`
 
-`config_user$<package>$<module>$<permission>` peut valoir :
+`config_user$<package>$<module>$<permission>` peut valoir `TRUE`, `FALSE` ou
+`NULL` (clé absente). **En lecture, `NULL` = refus par défaut** — `isTRUE()`
+(utilisé en interne) traite les trois cas correctement, tu n'as jamais à gérer
+`NULL` toi-même.
 
-| Valeur | Sens | `has_permission()` |
-|---|---|---|
-| `TRUE`  | accordé par l'admin | `TRUE` |
-| `FALSE` | refusé explicitement | `FALSE` |
-| `NULL`  | jamais configuré (clé absente) | `FALSE` |
+Cependant, `config_user` **n'est pas simplement ce que l'admin a coché**. Il est
+**construit** par protegR2 au login / refresh à partir de deux sources :
 
-`isTRUE()` (utilisé en interne) traite les trois cas correctement : **refus par
-défaut**. Tu n'as donc jamais à gérer `NULL` toi-même.
+| Source | Rôle |
+|---|---|
+| **Groupes de permissions** | L'utilisateur appartient à des groupes (transverses aux packages). Un groupe accorde des clés `package.module.permission`. **OU** entre groupes : un seul accord suffit. |
+| **Overrides individuels** | L'admin peut `TRUE` (accorder) ou `FALSE` (refuser) une permission **individuellement** à un utilisateur. L'override **domine** les groupes : `FALSE` individuel bloque même si un groupe accorde ; `TRUE`/absent laisse passer. |
+
+Résultat en mémoire de session :
+
+```
+groupes de l'utilisateur (OU)  ──►  overrides individuels (TRUE/absent garde, FALSE retire)  ──►  config_user
+```
+
+**En lecture, tu ne distingues jamais « via groupe » vs « via override »** : tu
+lis `config_user$<package>$<module>$<permission>` avec `has_permission()`.
+La provenance est transparente pour ton module.
 
 ### 5.4 Ce qui n'est PAS ton affaire
 
-- L'**injection** des registres au démarrage et la **construction** de
-  `config_user` (depuis PostgreSQL/S3) sont gérées par l'app hôte dans son
-  `global.R`. Ton package se contente d'**exporter son registre** et de
-  **consommer** `config_user` via les helpers ci-dessus.
+- La **construction** de `config_user` (lecture des groupes + overrides,
+  réduction OU) et la **découverte** des catalogues sont gérées par protegR2
+  au login / refresh. Ton package ne touche **jamais** aux tables `group_*` —
+  il se contente de **fournir son catalogue** et de **consommer** `config_user`.
 - Le bypass éventuel du rôle `dev` est géré par protegR2, pas par toi.
 
 ---
@@ -197,16 +254,12 @@ défaut**. Tu n'as donc jamais à gérer `NULL` toi-même.
 
 ### 6.1 Backend de stockage — choix d'infrastructure, pas du package de modules
 
-L'app hôte choisit son backend dans `config_global$protegR2$user_config_backend` :
-
-| Valeur | Description |
-|---|---|
-| `"s3"`      | Config utilisateur + permissions stockées sur AWS S3 (fichiers RDS par user) |
-| `"postgres"`| Config utilisateur + permissions stockées dans PostgreSQL (plus rapide, recommandé pour les apps fréquentées) |
-| `"none"`    | Pas de config par utilisateur (tous les users ont le même accès) |
+L'app hôte choisit son backend dans `config_global$protegR2$user_config_backend`
+(`"s3"` / `"postgres"` / `"local"` / `"none"`). Il détermine où vivent les
+groupes, les membres et les overrides individuels.
 
 **Ce choix n'affecte pas ton package de modules.** Tu reçois `config_user`
-déjà construit en mémoire via `get_user_config(session)` — la source
+**déjà construit en mémoire** dans `session$userData$config_user` — la source
 (S3 ou PostgreSQL) est transparente pour toi. Tu n'ouvres jamais de connexion DB
 toi-même et tu n'introduis aucune dépendance `pool`/`DBI`/`RPostgres` à moins
 que ton module ait lui-même besoin de lire des **données métier** dans PostgreSQL
@@ -217,7 +270,9 @@ que ton module ait lui-même besoin de lire des **données métier** dans Postgr
 - Retire tout reliquat `shinydashboard` / `protegR` du `DESCRIPTION` et du
   `NAMESPACE`.
 - Déclare en `Imports` : `shiny`, `bslib` (+ `protegR2` pour `has_permission`,
-  `assert_permission`, `get_user_config` si tu les appelles).
+  `assert_permission` si tu les appelles).
+- **Ne déclare pas** `get_user_config` : `config_user` est lu via
+  `session$userData$config_user`, pas via une fonction importée.
 
 ---
 
@@ -227,11 +282,13 @@ que ton module ait lui-même besoin de lire des **données métier** dans Postgr
 - [ ] L'UI retourne du **contenu bslib brut** — pas de `page_*()`, pas de
       `hl_nav_panel()`, pas de `sidebar()`.
 - [ ] Composants shinydashboard convertis en bslib (table §2).
-- [ ] **Zéro couleur en dur** — uniquement des `var(--bs-*)`.
+- [ ] **Aucune couleur en dur pour l'esthétique** — uniquement des `var(--bs-*)`.
+      Couleurs sémantiques (rouge/vert/noir, etc.) autorisées si elles portent un sens.
 - [ ] Langue / config lues via `session$userData$idioma()` /
-      `session$userData$config_global` ; `config_user` via `get_user_config(session)`.
-- [ ] Toutes les permissions utilisées sont **déclarées dans le registre exporté**
-      `<monpackage>_permissions`.
+      `session$userData$config_global` ; `config_user` via
+      `session$userData$config_user` (jamais via une fonction importée).
+- [ ] Toutes les permissions utilisées sont **déclarées dans le catalogue**
+      `inst/data/permissions.rds` (structure `list(module = list(permission = "description"))`).
 - [ ] Accès gardés par `has_permission()` / `assert_permission()` (refus par défaut).
 - [ ] Aucune dépendance `pool`/`DBI`/`RPostgres` introduite pour l'auth — sauf si le module lit lui-même des données métier dans PostgreSQL (choix explicite du projet).
 - [ ] `library(shinydashboard)` et imports associés supprimés.
