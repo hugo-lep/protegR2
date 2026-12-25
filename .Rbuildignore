@@ -3,11 +3,8 @@
 ^.*\.Rproj$
 ^\.Rproj\.user$
 ^LICENSE\.md$
-^dev$
-^plan\.md$
-^CLAUDE\.md$
 ^\.lintr$
-^\.claude$
+^AGENTS\.md$
+^inst/opencode$
 ^inst/pkg_shiny_test$
-^inst/brouillon$
 ^inst/package_dev$

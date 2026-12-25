@@ -44,7 +44,7 @@ protegR2_startup_check <- function(config_global, pool = NULL) {
   if (is.null(config_global) || is.null(config_global$protegR2)) {
     message("[protegR2] ⚠  config_global est NULL ou ne contient pas $protegR2.")
     message("            Pour une nouvelle installation, suis les étapes dans :")
-    message("            inst/dev/01_protegR2_start.R  (copié par protegR2_init())")
+    message("            inst/dev/01_protegR2_start.R  (copié par protegR2_init(mode = ...))")
     return(invisible(NULL))
   }
 
@@ -140,7 +140,7 @@ protegR2_startup_check <- function(config_global, pool = NULL) {
         "",
         "Pour une nouvelle installation complète (config_global non encore sur S3),",
         "suis toutes les étapes dans inst/dev/01_protegR2_start.R",
-        "(copié dans ton projet par protegR2_init())."
+        "(copié dans ton projet par protegR2_init(mode = ...))."
       )
     } else if (is.na(users_auth_exists)) {
       all_ok <- FALSE  # erreur réseau, déjà affichée dans le tryCatch
@@ -204,7 +204,7 @@ protegR2_startup_check <- function(config_global, pool = NULL) {
           "  protegR2_setup(config_global, pool = pool)",
           "",
           "Pour une nouvelle installation complète, suis les étapes dans",
-          "inst/dev/01_protegR2_start.R  (copié par protegR2_init())."
+          "inst/dev/01_protegR2_start.R  (copié par protegR2_init(mode = ...))."
         )
       }
     }

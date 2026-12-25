@@ -142,6 +142,7 @@ protegR2_load_modules_UIs <- function(session, tr) {
     layout_controls,
     do.call(page_navbar, c(
       list(
+        theme       = session$userData$theme_bs,
         title       = config_global$header_title %||% "Application",
         id          = "nav_tab",
         selected    = selected,

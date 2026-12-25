@@ -49,6 +49,27 @@ protegR2_load_modules_UIs <- function(session, tr) {
     tags$div(
       style = "display: flex; gap: 8px; align-items: center;",
       lang_dropdown,
+
+      # ── Toggle dark/light ───────────────────────────────────────────────
+      # Affiché uniquement si config_global$protegR2$light_dark = TRUE.
+      #
+      # Simple actionButton (PAS bslib::input_dark_mode). Raison : protegR2 swape
+      # deux thèmes complets via session$setCurrentTheme() (bootswatch + polices
+      # différents), ce qui réinjecte la dépendance CSS et réinitialiserait le
+      # web component input_dark_mode → glitch (le thème bascule puis revient).
+      # Un actionButton n'est qu'un compteur de clics : l'état "dark"/"light"
+      # est piloté à 100 % côté serveur (observeEvent(input$dark_mode_toggle)
+      # dans protegR2.R), qui bascule aussi l'icône lune ↔ soleil.
+      # Icône par défaut = mode dark (circle-half-stroke = « passer en clair ») ;
+      # corrigée au login par updateActionButton() selon la préférence stockée.
+      if (isTRUE(config_global$protegR2$light_dark))
+        actionButton(
+          inputId = "dark_mode_toggle",
+          label   = NULL,
+          icon    = icon("circle-half-stroke"),
+          class   = "btn btn-outline-secondary btn-sm"
+        ),
+
       actionButton(
         inputId = "logout",
         label   = tagList(icon("right-from-bracket"), " ", tr("logout")),
@@ -61,6 +82,7 @@ protegR2_load_modules_UIs <- function(session, tr) {
   tagList(
     layout_controls,
     page_sidebar(
+      theme = session$userData$theme_bs,
       title = page_title,
 
       sidebar = sidebar(

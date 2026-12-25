@@ -17,6 +17,7 @@ LazyData: true
 RoxygenNote: 7.3.3
 Imports:
     bslib,
+    cli,
     cookies,
     DBI,
     digest,
@@ -36,12 +37,16 @@ Imports:
     sodium,
     stringr,
     tibble,
-    utilsHL,
+    utilsHL (>= 0.1.0),
     uuid
 Suggests:
-    bslibHL
-Remotes:
+    bslibHL,
+    testthat (>= 3.0.0),
+    withr
+Remotes: 
     hugo-lep/s3db,
-    hugo-lep/bslibHL
+    hugo-lep/bslibHL,
+    hugo-lep/utilsHL
 URL: https://github.com/hugo-lep/protegR2
 BugReports: https://github.com/hugo-lep/protegR2/issues
+Config/testthat/edition: 3

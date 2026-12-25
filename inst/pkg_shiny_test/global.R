@@ -48,7 +48,7 @@ library(bslibHL)
 #
 # Note : la démonstration config_user (user1 vs user2) n'est visible qu'avec
 # les layouts multi-pages : sidebarHL et navbar.
-style <- "sidebarHL"
+style <- "sidebar"
 
 
 # ── Étape 4 : Sourcer les fichiers template ────────────────────────────────────
@@ -94,6 +94,23 @@ sessions <- new.env(parent = emptyenv())
  config_global <- s3readRDS_HL(object = "config_files/config_global.rds")
 # config_global$protegR2$user_config_backend <- "s3"
  config_global$protegR2$user_config_backend <- "postgres"
+
+
+# ── Overrides locaux de config_global ─────────────────────────────────────────
+# Injectés en mémoire APRÈS le chargement S3 — jamais sauvegardés sur S3.
+# Permet de tester des options sans modifier config_global.rds sur S3.
+
+# Toggle dark/light — peut aussi être activé dans config_global sur S3
+config_global$protegR2$light_dark <- TRUE
+
+# Thème bs_theme complet — DOIT rester ici, jamais sur S3.
+# Les objets bs_theme contiennent des environnements R non sérialisables en RDS.
+# theme_avn() retourne UN SEUL bs_theme portant ses deux modes (dark/light)
+# via l'attribut HTML data-bs-theme — la bascule est instantanée côté client,
+# sans aucun setCurrentTheme() ni rechargement de CSS.
+config_global$protegR2$theme <- theme_avn()
+
+
  pool <- pool::dbPool(
    drv      = RPostgres::Postgres(),
    dbname   = config_global$protegR2$db$dbname,
@@ -124,3 +141,4 @@ sessions <- new.env(parent = emptyenv())
 # Mode postgres : passer pool = NULL ou pointer vers une table inexistante.
 
 protegR2_startup_check(config_global, pool = pool)
+#protegR2_startup_check(config_global, pool = NULL)

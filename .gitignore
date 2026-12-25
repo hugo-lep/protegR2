@@ -11,3 +11,4 @@ inst/package_dev/
 inst/brouillon/
 inst/pkg_shiny_test/
 **/.quarto/
+.aider*

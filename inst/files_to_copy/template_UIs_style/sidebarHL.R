@@ -172,7 +172,7 @@ protegR2_load_modules_UIs <- function(session, tr) {
         )
       ),
 
-      theme           = bslibHL::hl_theme(),
+      theme           = session$userData$theme_bs,
       protegR2_compat = TRUE,
       selected        = page_actif
     ),

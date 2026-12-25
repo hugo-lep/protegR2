@@ -4,7 +4,12 @@
 \alias{protegR2_init_project}
 \title{Copy base project files into the current Shiny project}
 \usage{
-protegR2_init_project(background = FALSE, app = FALSE, R_files = FALSE)
+protegR2_init_project(
+  background = FALSE,
+  app = FALSE,
+  R_files = FALSE,
+  conventions = FALSE
+)
 }
 \arguments{
 \item{background}{Copy \code{background.png} to \code{inst/app/www/}.}
@@ -15,6 +20,11 @@ protegR2_init_project(background = FALSE, app = FALSE, R_files = FALSE)
 (\code{i18n_db.R}, \code{protegR2_login_ui.R}, \code{protegR2_load_modules_servers.R}).
 \code{protegR2_load_modules_UIs.R} is NOT copied here -- use
 \code{protegR2_init_layout()} to copy the right template.}
+
+\item{conventions}{Copy \emph{all} files of the package's
+\code{inst/files_to_copy/conventions/} (contracts for consumer packages) into
+the project's \code{inst/conventions/}. Generic: any file added to that
+folder is picked up automatically, no code change needed.}
 }
 \value{
 Nothing. Files are copied into the current project.
@@ -28,6 +38,7 @@ to copy the navigation layout template.
 \examples{
 if (interactive()) {
   protegR2_init_project(background = TRUE, app = TRUE, R_files = TRUE)
+  protegR2_init_layout("sidebar")
   protegR2_init_layout("sidebar")
 }
 }
