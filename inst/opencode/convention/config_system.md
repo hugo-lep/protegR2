@@ -224,9 +224,12 @@ config_global <- list(
 ```
 
 Le fichier `inst/dev/01_protegR2_start.R` (copié dans le projet via
-`protegR2_init()`) contient le code d'initialisation complet avec des valeurs
-de démonstration. Ce fichier est en `.gitignore` — il peut contenir des clés
-d'API et credentials sans risque d'exposition.
+`protegR2_init(mode = "none" | "s3" | "postgres")`) contient le code
+d'initialisation complet avec des valeurs de démonstration. Le `mode` est un
+choix **délibéré et obligatoire** (aucune valeur par défaut) — il copie le bon
+template (`01_protegR2_start_{mode}.R`) et fixe `user_config_backend` en
+conséquence. Ce fichier est en `.gitignore` — il peut contenir des clés d'API et
+credentials sans risque d'exposition.
 
 ---
 
@@ -239,7 +242,7 @@ d'API et credentials sans risque d'exposition.
 | Capture session | `R/100_protegR2_server.R` | `session$userData$config_global <- config_global` |
 | Usage UI | `R/100_protegR2_ui.R` | `protegR2_ui(config_global, ...)` |
 | Usage langue | `R/helpers_ui.R` | `protegr2_lang_dropdown(config_global, idioma)` |
-| Setup projet | `inst/files_to_copy/dev/01_protegR2_start.R` | Valeurs de démonstration |
+| Setup projet | `inst/files_to_copy/dev/01_protegR2_start_{none,s3,postgres}.R` | Valeurs de démonstration (mode choisi via `protegR2_init(mode=...)`) |
 
 ---
 

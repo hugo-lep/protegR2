@@ -336,3 +336,13 @@ que ton module ait lui-même besoin de lire des **données métier** dans Postgr
 - [ ] Accès gardés par `has_permission()` / `assert_permission()` (refus par défaut).
 - [ ] Aucune dépendance `pool`/`DBI`/`RPostgres` introduite pour l'auth — sauf si le module lit lui-même des données métier dans PostgreSQL (choix explicite du projet).
 - [ ] `library(shinydashboard)` et imports associés supprimés.
+
+---
+
+## 8. Fichiers générés — ne jamais y toucher
+
+Les fichiers `man/*.Rd` et `NAMESPACE` sont **générés par `roxygen2::document()`**.
+Ne les édite **jamais** à la main, et **n'appelle jamais** `document()` ni
+`check()` toi-même : l'utilisateur les lance lui-même. Toute incohérence sera de
+toute façon écrasée par le prochain `document()`. Tu te limites à corriger le
+code source R et les fichiers de conventions (`.md`).

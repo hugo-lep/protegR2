@@ -1,20 +1,32 @@
-#' Copier les fichiers d'aide du package vers le dossier dev/ du projet courant
+#' Copier le fichier d'initialisation du projet selon le mode backend choisi
 #'
 #' @description
-#' Copie tous les fichiers de `inst/files_to_copy/dev` (dans le package) vers le dossier `dev/`
-#' du projet courant (là où la fonction est appelée).
+#' Copie le fichier `01_protegR2_start_\{mode\}.R` (dans `inst/files_to_copy/dev`
+#' du package) vers `dev/01_protegR2_start.R` du projet courant. Le nom dans le
+#' projet reste TOUJOURS `01_protegR2_start.R` — seul le contenu varie selon le mode.
 #'
-#' @return Rien. Les fichiers sont copiés.
+#' @param mode Backend config utilisateur du projet. Choix **délibéré et obligatoire**
+#'   (aucune valeur par défaut) car il impacte toute la suite :
+#'   - `"none"`     : **zéro S3**. Utilisateurs dans `inst/app/data/`. ⚠️ Mode
+#'                    « en cours », jamais testé (voir le fichier copié).
+#'   - `"s3"`       : config utilisateur sur S3 (`config_files/config_user/`).
+#'   - `"postgres"` : config utilisateur en PostgreSQL (`protegr2.config_user`).
+#'
+#' @return Rien. Le fichier est copié (après confirmation si un fichier existe déjà).
 #' @export
 #'
 #' @examples
-#' if (interactive()) protegR2_init()
-protegR2_init <- function() {
+#' if (interactive()) protegR2_init(mode = "s3")
+protegR2_init <- function(mode = c("none", "s3", "postgres")) {
+  mode <- match.arg(mode)
+
   source_dir <- system.file("files_to_copy", package = "protegR2")
   if (source_dir == "") stop("Le dossier 'inst/files_to_copy/' est introuvable dans le package.")
 
-  ask_overwrite <- function(from, to_dir) {
-    to <- file.path(to_dir, basename(from))
+  # Nom source : 01_protegR2_start_{mode}.R ; nom cible : 01_protegR2_start.R (fixe).
+  from_file <- paste0("01_protegR2_start_", mode, ".R")
+
+  ask_overwrite <- function(to) {
     if (file.exists(to)) {
       cat("\U0001f512 Le fichier", to, "existe deja. Ecraser ? [o/N] ")
       answer <- tolower(readLines(n = 1))
@@ -23,12 +35,18 @@ protegR2_init <- function() {
     TRUE
   }
 
-  from <- file.path(source_dir, "dev/01_protegR2_start.R")
-  to_dir <- file.path("inst/dev")
+  from    <- file.path(source_dir, "dev", from_file)
+  to_dir  <- file.path("inst/dev")
   dir.create(to_dir, recursive = TRUE, showWarnings = FALSE)
-  if (ask_overwrite(from, to_dir)) {
-    file.copy(from, to_dir, overwrite = TRUE)
-    message("\u2705 Copie de 01_protegR2_start.R \u2192 inst/dev")
+  to <- file.path(to_dir, "01_protegR2_start.R")
+
+  if (!file.exists(from)) {
+    stop("Fichier template introuvable : ", from)
+  }
+
+  if (ask_overwrite(to)) {
+    file.copy(from, to, overwrite = TRUE)
+    message("\u2705 Copie de ", from_file, " \u2192 inst/dev/01_protegR2_start.R (mode : ", mode, ")")
 
     ligne_a_ajouter <- "inst/dev/01_protegR2_start.R"
     if (file.exists(".gitignore")) {
@@ -329,7 +347,50 @@ protegR2_init_postgres <- function(pool) {
     ON CONFLICT (user_id) DO NOTHING
   ")
 
-  message("✅ Schéma protegr2 créé avec les tables sessions et user_config.")
+  # ── Tables de permissions (groupes) ──────────────────────────────────────
+  # Deux tables transverses, gérées par protegR2 (jamais par les packages
+  # consommateurs). Voir inst/opencode/roadmap.md (architecture des permissions).
+  #
+  # group_permissions : les ACCORDS. Une ligne = un accord accordé à un groupe.
+  #   PK composite (group_name, package, module, permission) → pas de doublon
+  #   (un groupe ne peut pas avoir deux fois le même accord ; le modifier =
+  #   upsert qui remplace). Une clé absente = refusé (default-deny).
+  DBI::dbExecute(pool, "
+    CREATE TABLE IF NOT EXISTS protegr2.group_permissions (
+      group_name TEXT NOT NULL,
+      package    TEXT NOT NULL,
+      module     TEXT NOT NULL,
+      permission TEXT NOT NULL,
+      PRIMARY KEY (group_name, package, module, permission)
+    )
+  ")
+
+  # group_members : les MEMBRES. Une ligne = un user_id membre d'un groupe.
+  #   PK composite (group_name, user_id). On stocke l'IDENTIFIANT (user_id,
+  #   stable), PAS le username (corrigeable) — le lien username ↔ user_id est
+  #   résolu par l'appelant via users_auth.rds.
+  DBI::dbExecute(pool, "
+    CREATE TABLE IF NOT EXISTS protegr2.group_members (
+      group_name TEXT    NOT NULL,
+      user_id    INTEGER NOT NULL,
+      PRIMARY KEY (group_name, user_id)
+    )
+  ")
+
+  # ── Groupe « super-admin » par défaut ────────────────────────────────────
+  # Créé à l'init : l'utilisateur super_admin (userID = 4 dans users_auth.rds)
+  # en est le membre initial. Ce groupe est géré UNIQUEMENT par le dev à
+  # l'interface (invisible pour le super_admin). Les ACCORDS du groupe ne sont
+  # pas insérés ici : ils dépendent des catalogues des packages (étape 3 du
+  # roadmap), définis plus tard via l'UI admin / protegR2_permissions_init().
+  # ON CONFLICT DO NOTHING : idempotent si le groupe existe déjà.
+  DBI::dbExecute(pool, "
+    INSERT INTO protegr2.group_members (group_name, user_id)
+    VALUES ('super-admin', 4)
+    ON CONFLICT (group_name, user_id) DO NOTHING
+  ")
+
+  message("✅ Schéma protegr2 créé : sessions, user_config, group_permissions, group_members (+ groupe super-admin).")
 }
 
 

@@ -177,6 +177,10 @@ revoir plus tard si besoin (ex. limiter la redistribution).
 
 - Flag `config_global$protegR2$user_permissions` (TRUE/FALSE). Si `FALSE`
   (défaut) : pas de build, `has_permission()` pas utilisé, aucune table créée.
+- **Backend `local`** : mode test/demo read-only, **ni permissions ni préférences**
+  persistées. Si `user_permissions = TRUE` en local (ex. `pkg_shiny_test`), le build
+  tourne en mémoire (groupes + OU, sans overrides) mais **rien n'est écrit** sur
+  disque. En prod, `local` n'est pas un mode exploitable.
 
 ---
 
@@ -185,19 +189,54 @@ revoir plus tard si besoin (ex. limiter la redistribution).
 > Objectif : coder le moteur dans `protegR2` (générique), sans référence à un
 > package consommateur. Ordre : fondation (données) → moteur → API → intégration
 > → fonctions de construction UI → module d'administration → init projet.
+>
+> **Priorité de validation (déc. 2026)** : le moteur est d'abord validé sur le
+> **backend `postgres`** (testé avec le package maison `logpage`), mais sans
+> régresser les versions **`s3`** et **`local`** — les trois doivent rester
+> fonctionnels (les tests unitaires couvrent les 3 backends mockés).
+>
+> **Rythme d'exécution (validé déc. 2026)** : chaque étape est traitée **dans l'ordre
+> du roadmap**, et se **termine par une vérification manuelle** avant de passer à la
+> suivante. Le but est de **ne jamais accumuler plusieurs étapes puis devoir revenir
+> en arrière** — à chaque étape, on confirme que ce qui vient d'être fait fonctionne.
+>
+> **Deux niveaux de vérification (distincts)** :
+> 1. **En cours de phase** : vérification **manuelle** à chaque étape (pas de
+>    testthat). Elle doit juste prouver que l'étape fonctionne — ex. après la
+>    création d'une table postgres, on fournit le **code SQL/R** pour vérifier que
+>    la table existe avec les bonnes colonnes et contraintes. Pas besoin d'écrire des
+>    tests unitaires à ce stade.
+> 2. **En fin de phase** : les tests **testthat** sont écrits une seule fois, quand
+>    le **concept est validé** (étape 10 pour la Phase B). Pendant la phase, écrire
+>    des tests reviendrait à les maintenir à chaque itération alors que le concept
+>    n'est pas encore stabilisé → perte de temps. Le testthat ne sert pas à valider
+>    des créations de structure, mais la **logique** (fusion OU, overrides, API, etc.).
+>
+> **Note sur les tests existants** : `test-service_permissions.R` teste l'**ancienne**
+> signature `mbhlcore` — il cassera dès l'étape 2 (réécriture du moteur). On ne le
+> réécrit **pas** au fil de l'eau : on le met de côté (ou on l'adapte minimalement)
+> et on le ré-écrit proprement à l'étape 10, quand le nouveau modèle est stable.
 
 ### B1. Fondation — accès aux données de permissions
 
-**Étape 14 — Créer les fonctions d'accès aux tables `group_*` (génériques).**
+**Étape 1 — Créer les fonctions d'accès aux tables `group_*` (génériques).**
 - [ ] `group_permissions` : lecture (par groupe, par user), écriture, suppression.
 - [ ] `group_members` : ajouter/retirer un membre, lister les groupes d'un user.
 - [ ] Brancher sur le backend (`s3` / `postgres` / `local` / `none`).
 
 ### B2. Le moteur
 
-**Étape 15 — Réécrire `build_user_permissions()` pour le modèle générique.**
+**Étape 2 — Réécrire `build_user_permissions()` pour le modèle générique.**
 - [ ] Signature : `build_user_permissions(session)` (lit l'utilisateur, le backend
       et les catalogues depuis `session$userData`).
+- [ ] **Le fichier actuel `service_permissions.R` peut servir d'inspiration** : il
+      implémente déjà la réduction OU (`BOOL_OR`), la structure imbriquée
+      `config_user$<pkg>$<mod>$<perm>` et le helper `.insert_permission()` (clé
+      plate → structure). C'est l'**ancien modèle `mbhlcore`** (lié à `personnel_id`
+      et aux tables `mbhlcore.personnel_permission_groups`) — à **réécrire** pour le
+      modèle générique, mais on conserve la logique de fusion et les tests de
+      `has_permission`/`assert_permission`/`.insert_permission` qui sont déjà
+      backends-agnostiques.
 - [ ] Flux : `group_members(username)` → `group_permissions` (groupes) → réduction
       OU → overrides depuis `get_user_config()` → blob aplati.
 - [ ] Stocker le résultat dans `session$userData$config_user`.
@@ -206,7 +245,7 @@ revoir plus tard si besoin (ex. limiter la redistribution).
 - [ ] **Renommer le fichier** `service_permissions.R` si l'architecture est validée
       (le nom reflète un moteur désormais générique, plus lié à un package).
 
-**Étape 16 — Implémenter la découverte + validation des catalogues.**
+**Étape 3 — Implémenter la découverte + validation des catalogues.**
 - [ ] `protegR2_permissions_init(...)` : enregistre les catalogues des packages
       consommateurs (depuis leur `inst/data/permissions.rds`), y compris le petit
       catalogue de protegR2.
@@ -216,7 +255,7 @@ revoir plus tard si besoin (ex. limiter la redistribution).
 
 ### B3. API publique
 
-**Étape 17 — Exposer l'API publique de permissions.**
+**Étape 4 — Exposer l'API publique de permissions.**
 - [ ] `has_permission(package, module, permission)` — TRUE/FALSE, retrouve
       `config_user` automatiquement via `getDefaultReactiveDomain()` (paramètre
       `config_user` optionnel pour tests / hors réactif).
@@ -227,21 +266,45 @@ revoir plus tard si besoin (ex. limiter la redistribution).
 
 ### B4. Intégration dans le flux d'auth
 
-**Étape 18 — Brancher le build au login manuel et à l'auto-login.**
+**Étape 5 — Brancher le build au login manuel et à l'auto-login.**
 - [ ] Dans `100_server_blocks.R`, après `check_host_access()`, appeler
       `build_user_permissions()` et stocker dans `session$userData$config_user`.
 - [ ] Le faire **aux deux endroits** (login manuel + `server_auto_login`).
 - [ ] Respecter le flag `user_permissions` : si `FALSE`, ne rien construire.
 
-**Étape 19 — Mettre à jour `get_user_config()` / `set_user_config()` si besoin.**
+**Étape 6 — Mettre à jour `get_user_config()` / `set_user_config()` si besoin.**
 - [ ] Vérifier que les overrides individuels vivent bien dans `config_user` et
       sont lus par `build_user_permissions()`.
 - [ ] S'assurer que `config_user$<package>$<module>$<permission>` est cohérent
       entre le build, `has_permission()` et les modules.
+- [ ] **Cohabitation overrides / préférences — décision validée (déc. 2026)** :
+      on **garde la structure plate** `config_user$<package>$<module>$<permission>`
+      (pas de sous-espace `config_user$protegr2_permissions`). Préférences
+      (ex. `dark_mode`) et overrides de permission (ex. `can_view = FALSE`) vivent
+      côte à côte — ce sont dans les deux cas des variables qui modifient le UI,
+      et `dark_mode` vit déjà dans `config_user$protegr2$dark_mode`.
+      Pour éviter la **course à l'écriture** (un module qui écrit son package en
+      écrasant les décisions d'admin), deux règles :
+      1. **L'override est persistant dans le backend** (table/file), pas seulement
+         en mémoire — c'est la source de vérité.
+      2. **`build_user_permissions()` reconstruit le blob à chaque login/refresh**
+         (jamais d'écrasement des préférences non-permission : il ne reconstruit
+         que la partie `$package$module$permission` correspondant au catalogue,
+         et ne touche pas `dark_mode` etc.).
+      → Toute corruption accidentelle en mémoire est **temporaire** et **auto-réparée**
+      au prochain build. Un module ne doit jamais écrire le blob entier sans d'abord
+      relire (`cfg <- get_user_config(session)` puis modifier sa clé puis
+      `set_user_config(cfg, session)`).
+- [ ] **Comportement backend `local` — décision validée (déc. 2026)** : en `local`
+      il n'y a **ni permissions ni préférences** — c'est un mode de test/demo
+      read-only (on ne l'exploite pas en prod sur un VPS). Donc
+      `get_user_config()` y retourne `NULL` (déjà le cas) et `build_user_permissions()`
+      doit **tolérer ce `NULL`** : en local → groupes + réduction OU uniquement, **pas
+      d'overrides** (aucun à lire). Pas de crash ni d'écriture locale.
 
 ### B5. Fonctions de construction du menu (par permission)
 
-**Étape 20 — Créer `add_mod_ui`, `add_mod_ui_sub`, `add_mod`.**
+**Étape 7 — Créer `add_mod_ui`, `add_mod_ui_sub`, `add_mod`.**
 - [ ] `add_mod_ui(ui, title, value, icon, package, module, permission)` — page
       simple → `nav_panel()` ou `NULL`.
 - [ ] `add_mod_ui_sub(ui, title, value, icon, package, module, permission)` —
@@ -253,11 +316,13 @@ revoir plus tard si besoin (ex. limiter la redistribution).
 - [ ] **Inspiration** : l'ancienne version shinydashboard `inst/temp_R_files/add_mod.R`
       (avec `add_mod_ui` / `add_mod_ui_sub`) a été **conservée** à cet effet
       (uniquement comme référence, à ne pas réutiliser tel quel — bslib, pas
-      shinydashboard).
+      shinydashboard). **Note** : ne pas investir davantage dans ce fichier avant
+      cette étape — s'il n'est pas là / exploitable quand on y sera rendu, on le
+      ré-écrira de zéro (bslib).
 
 ### B6. Module d'administration des permissions
 
-**Étape 21 — Créer le module d'administration des permissions.**
+**Étape 8 — Créer le module d'administration des permissions.**
 - [ ] **Accès au module par rôle seul (>= admin)** — pas de permission système.
 - [ ] **Découverte des packages** : liste `config_global$protegR2$permissions`,
       menu déroulant. Filtré par rôle : un `admin` ne voit que les packages où il
@@ -275,7 +340,7 @@ revoir plus tard si besoin (ex. limiter la redistribution).
 
 ### B7. Initialisation du projet
 
-**Étape 22 — Créer les tables de permissions + groupes par défaut à l'init.**
+**Étape 9 — Créer les tables de permissions + groupes par défaut à l'init.**
 - [ ] Ajouter à `protegR2_setup()` / `protegR2_init_postgres()` la création des
       tables `group_permissions` / `group_members`.
 - [ ] Créer le groupe « super-admin » et y ajouter l'utilisateur « super-admin »
@@ -285,7 +350,10 @@ revoir plus tard si besoin (ex. limiter la redistribution).
 
 ### B8. Tests
 
-**Étape 23 — Tests unitaires du moteur.**
+**Étape 10 — Tests unitaires du moteur (en fin de Phase B, concept validé).**
+- [ ] Ré-écrire `test-service_permissions.R` pour le **nouveau** modèle (il teste
+      encore l'ancienne signature `mbhlcore`) — c'est ici qu'on le refait proprement,
+      pas au fil de l'eau.
 - [ ] `build_user_permissions` : réduction OU, override individuel, default-deny,
       3 backends (mock S3/postgres/local).
 - [ ] Validation des catalogues (clé existante / inexistante).
@@ -299,13 +367,13 @@ revoir plus tard si besoin (ex. limiter la redistribution).
 > Objectif : prouver que le moteur est générique en l'utilisant sur `logpage`,
 > sans rien hardcoder dans `protegR2`.
 
-**Étape 24 — Préparer `logpage` (catalogue).**
+**Étape 11 — Préparer `logpage` (catalogue).**
 - [ ] Créer `inst/data/permissions.rds` dans `logpage` : hiérarchie des modules du
       package et leurs permissions.
 - [ ] Ajouter les clés i18n nécessaires (pages de config, permissions).
 - [ ] Ajouter `logpage` à `config_global$protegR2$permissions`.
 
-**Étape 25 — Brancher `logpage` sur le moteur.**
+**Étape 12 — Brancher `logpage` sur le moteur.**
 - [ ] Appeler `protegR2_permissions_init(...)` avec le catalogue de `logpage`
       dans le `global.R` du projet de test.
 - [ ] Dans les modules de `logpage`, lire les accès via `has_permission("logpage", ...)`
@@ -313,7 +381,7 @@ revoir plus tard si besoin (ex. limiter la redistribution).
 - [ ] Construire la navigation de `logpage` avec `add_mod_ui` / `add_mod` /
       `add_mod_ui_sub`.
 
-**Étape 26 — Test de bout en bout.**
+**Étape 13 — Test de bout en bout.**
 - [ ] Créer des groupes, assigner des membres, tester la réduction OU, les
       overrides individuels, le default-deny.
 - [ ] Tester l'attribution : dev / super_admin (catalogue statique) vs admin

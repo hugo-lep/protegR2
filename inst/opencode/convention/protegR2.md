@@ -414,8 +414,9 @@ shinyApp(ui, server)
 6. Dans `server.R` : `protegR2_server(input, output, session, pool = pool)`.
    Dans `ui.R` : `protegR2_ui(config_global, idioma = TRUE)`.
 
-Le template complet annoté : `inst/files_to_copy/dev/01_protegR2_start.R` (du
-package protegR2).
+Le template complet annoté : `inst/files_to_copy/dev/01_protegR2_start_{none,s3,postgres}.R`
+(du package protegR2). Choisir le mode via `protegR2_init(mode = "none" | "s3" | "postgres")`,
+qui copie le bon template sous le nom `inst/dev/01_protegR2_start.R`.
 
 ---
 

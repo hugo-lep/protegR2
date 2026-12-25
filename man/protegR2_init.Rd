@@ -2,17 +2,26 @@
 % Please edit documentation in R/protegR2_init.R
 \name{protegR2_init}
 \alias{protegR2_init}
-\title{Copier les fichiers d'aide du package vers le dossier dev/ du projet courant}
+\title{Copier le fichier d'initialisation du projet selon le mode backend choisi}
 \usage{
-protegR2_init()
+protegR2_init(mode = c("none", "s3", "postgres"))
+}
+\arguments{
+\item{mode}{Backend config utilisateur du projet. Choix **délibéré et obligatoire**
+(aucune valeur par défaut) car il impacte toute la suite :
+- `"none"`     : **zéro S3**. Utilisateurs dans `inst/app/data/`. ⚠️ Mode
+                 « en cours », jamais testé (voir le fichier copié).
+- `"s3"`       : config utilisateur sur S3 (`config_files/config_user/`).
+- `"postgres"` : config utilisateur en PostgreSQL (`protegr2.config_user`).}
 }
 \value{
-Rien. Les fichiers sont copiés.
+Rien. Le fichier est copié (après confirmation si un fichier existe déjà).
 }
 \description{
-Copie tous les fichiers de `inst/files_to_copy/dev` (dans le package) vers le dossier `dev/`
-du projet courant (là où la fonction est appelée).
+Copie le fichier `01_protegR2_start_\{mode\}.R` (dans `inst/files_to_copy/dev`
+du package) vers `dev/01_protegR2_start.R` du projet courant. Le nom dans le
+projet reste TOUJOURS `01_protegR2_start.R` — seul le contenu varie selon le mode.
 }
 \examples{
-if (interactive()) protegR2_init()
+if (interactive()) protegR2_init(mode = "s3")
 }

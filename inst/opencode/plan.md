@@ -78,6 +78,18 @@ sauvegardée dans `config_user$protegr2$dark_mode` (S3 ou postgres selon `user_c
   fonctionne dans la session mais la préférence n'est pas persistée — comportement
   acceptable ou faut-il forcer `light_dark = FALSE` si backend = "none" ?
 
+> **Renommages de nommage à faire séparément (ne pas mélanger avec le dev en cours)** :
+> - [ ] Renommer la variable `config_global$protegR2$user_config_backend` →
+>       `app_config_backend` (c'est un choix d'**application** — où stocker `config_user`,
+>       pas vraiment « user »). Présent dans : `model_user_config.R`, `permissions.R`,
+>       `100_server_blocks.R`, templates `01_protegR2_start_*.R`, `protegR2_local.R`,
+>       docs de conventions.
+> - [ ] (Éventuellement, plus tard) Renommer la table postgres `protegr2.user_config` →
+>       `protegr2.config_user` (cohérence avec la variable R `config_user`). ⚠️ Breaking
+>       change DB → migration à prévoir pour les projets existants. À faire séparément,
+>       PAS avec le dev des permissions en cours.
+>   (Décision : on ne fait AUCUN de ces renommages maintenant — trop de changements en cours.)
+
 
 ### P3 — Flag `user_permissions` dans `config_global`
 
@@ -301,12 +313,14 @@ onglet / reconnexion) → un GET S3 ~100-300ms par refresh, **même sur postgres
 
 ### 2.8 🔴 Tests automatisés (prérequis Phase 3)
 
-> ⚠️ **Réalité** : le dossier `tests/testthat/` n'existe **pas** dans l'arborescence
-> actuelle (AGENTS.md). Les notes « 111 tests, `check()` propre » ci-dessous reflètent un
-> état antérieur non répliqué dans le repo. **Repartir du principe : aucune suite de
-> tests n'est exécutable.** C'est un chantier à relancer.
+> ✅ **Réalité (déc. 2026)** : la suite de tests **existe et passe** — `test()`
+> donne 166 tests verts (dont `service_permissions`, `model_session`,
+> `service_auth`, `model_user_config`, `100_server_blocks`, `helpers_cookie`).
+> Les anciennes notes (« 111 tests », « pas de dossier tests ») étaient **périmées**.
+> Cette section couvre l'**extension** de la couverture (nouvelles fonctions), pas la
+> mise en place d'un framework.
 
-- [ ] Mettre en place `testthat` (`tests/testthat/`)
+- [x] Mettre en place `testthat` (`tests/testthat/`) — fait, suite verte
 - [ ] **Fonctions à couvrir** (unitaires) :
   - [ ] `make_cookie_value` / `parse_cookie_value` (format `{userID}__{token}`)
   - [ ] `read_users_auth_cached` / `write_users_auth` (cache + write-through)

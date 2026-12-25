@@ -1,9 +1,21 @@
-# Ce package sert à ajouter un système d'authentification à une "shiny app"
+# ══════════════════════════════════════════════════════════════════════════════
+# 01_protegR2_start.R  —  MODE : postgres
+# ══════════════════════════════════════════════════════════════════════════════
+#
+# Ce fichier est copié par protegR2_init(mode = "postgres") vers le projet, sous
+# le nom 01_protegR2_start.R. Il configure un projet qui stocke sa configuration
+# utilisateur (config_user) dans PostgreSQL.
+#
+# Pour un projet "none" (zéro S3) → protegR2_init(mode = "none")
+# Pour un projet "s3"            → protegR2_init(mode = "s3")
+#
+# Ce package sert à ajouter un système d'authentification à une "shiny app".
 #
 # Pré-requis au projet:
 #   - Un compte S3/AWS, un bucket et un IAM (idéalement avec accès au dossier principal seulement)
+#     ⚠️ Même en postgres, users_auth.rds (l'auth) reste SUR S3 — d'où l'étape 3.
 #   - Idéalement un compte GitHub : sauvegarde et passerelle vers le VPS
-#   - Optionnel : une instance PostgreSQL sur le VPS (si user_config_backend = "postgres")
+#   - Une instance PostgreSQL sur le VPS (user_config_backend = "postgres")
 
 
 # ------ Étape 1 : Copier les fichiers du package dans le projet ---------------
@@ -21,19 +33,18 @@ protegR2_init_layout("fluid")
 
 # ------ Étape 2 : Installer les packages --------------------------------------
 
-# Packages CRAN
+# Packages CRAN (inclut RPostgres pour le backend postgres)
 renv::install(c("here", "shiny", "tidyr", "purrr", "readr",
                 "dplyr", "shinyWidgets", "uuid", "stringr",
-                "sodium", "cookies", "shinyjs", "glue", "pool", "DBI"))
-
-# Si backend postgres, ajouter aussi :
-# renv::install("RPostgres")
+                "sodium", "cookies", "shinyjs", "glue", "pool", "DBI",
+                "RPostgres"))
 
 # Packages maison (remplacer par le chemin local ou GitHub)
 # renv::install(c("hugo-lep/protegR2@dev", "hugo-lep/utilsHL", "hugo-lep/s3db"))
 
 
 # ------ Étape 3 : Configurer l'accès S3 --------------------------------------
+# ⚠️ Requis même en postgres : users_auth.rds (l'auth) reste sur S3.
 
 # Enregistre les coordonnées du bucket S3 dans le projet (ajouté à .gitignore)
 set_config_s3_location(
@@ -127,10 +138,8 @@ config_global <- list(
     ),
 
     # ── Backend config utilisateur ───────────────────────────────────────────
-    # "none"     : pas de config par utilisateur (app simple, tous identiques sauf rôle)
-    # "s3"       : config par utilisateur dans config_files/config_user/{username}.rds
-    # "postgres" : config par utilisateur dans la table protegr2.config_user (plus rapide)
-    user_config_backend = "none",
+    # MODE "postgres" : config par utilisateur dans la table protegr2.config_user
+    user_config_backend = "postgres",
 
     # ── Permissions granulaires (optionnel) ──────────────────────────────────
     # FALSE (défaut) : tous les utilisateurs ont le même accès, seuls les rôles
@@ -142,14 +151,14 @@ config_global <- list(
     #                  dans global.R du projet.
     user_permissions = FALSE,
 
-    # ── Connexion PostgreSQL (requis seulement si user_config_backend = "postgres") ──
-    # db = list(
-    #   host     = "localhost",  # tunnel SSH en local, IP VPS en prod
-    #   port     = 5432,
-    #   dbname   = "mon_app",
-    #   user     = "mon_app",
-    #   password = "..."
-    # )
+    # ── Connexion PostgreSQL (requis si user_config_backend = "postgres") ──
+    db = list(
+      host     = "localhost",  # tunnel SSH en local, IP VPS en prod
+      port     = 5432,
+      dbname   = "mon_projet",
+      user     = "mon_projet",
+      password = "..."
+    )
 
   )
 
@@ -167,7 +176,7 @@ s3saveRDS_HL(config_global, object_name = "config_files/config_global.rds")
 message("✅ config_global enregistré sur S3.")
 
 
-# ------ Étape 5 (postgres seulement) : Créer la DB et l'utilisateur ----------
+# ------ Étape 5 : Créer la DB PostgreSQL --------------------------------------
 #
 # À faire en superuser dans psql (sudo -u postgres psql) :
 #
@@ -184,24 +193,21 @@ message("✅ config_global enregistré sur S3.")
 
 # ------ Étape 6 : Initialiser les utilisateurs et le backend ------------------
 
-# Crée users_auth.rds sur S3 (toujours).
-# Si user_config_backend = "postgres", crée aussi le schéma protegr2 + tables.
+# Crée users_auth.rds sur S3 (toujours) ET le schéma protegr2 + tables dans postgres.
+protegR2_setup(config_global, pool = pool)
 
-# Mode "none" ou "s3" :
-protegR2_setup(config_global)
+# Créer le pool avant l'appel, puis le fermer :
+pool <- pool::dbPool(
+  drv      = RPostgres::Postgres(),
+  dbname   = config_global$protegR2$db$dbname,
+  host     = config_global$protegR2$db$host,
+  port     = config_global$protegR2$db$port,
+  user     = config_global$protegR2$db$user,
+  password = config_global$protegR2$db$password
+)
+protegR2_setup(config_global, pool = pool)
+pool::poolClose(pool)
 
-# Mode "postgres" : créer le pool d'abord, puis appeler setup, puis fermer le pool
-# pool <- pool::dbPool(
-#   drv      = RPostgres::Postgres(),
-#   dbname   = config_global$protegR2$db$dbname,
-#   host     = config_global$protegR2$db$host,
-#   port     = config_global$protegR2$db$port,
-#   user     = config_global$protegR2$db$user,
-#   password = config_global$protegR2$db$password
-# )
-# protegR2_setup(config_global, pool = pool)
-# pool::poolClose(pool)
-#
 # ⚠️  Ne pas oublier dans global.R du projet :
 #   Créer le pool (pool::dbPool(...)) avec les credentials de config_global$protegR2$db
 #
@@ -215,6 +221,13 @@ protegR2_setup(config_global)
 #   FROM information_schema.tables
 #   WHERE table_schema = 'protegr2'
 # ")
+#   → doit lister : sessions, user_config, group_permissions, group_members
+#
+# Vérifier le groupe « super-admin » créé à l'init (membre initial = super_admin) :
+# DBI::dbGetQuery(pool, "
+#   SELECT * FROM protegr2.group_members WHERE group_name = 'super-admin'
+# ")
+#   → doit contenir une ligne : ('super-admin', 4)
 
 # Utilisateurs créés par défaut :
 #   user1/pass1       → role = user

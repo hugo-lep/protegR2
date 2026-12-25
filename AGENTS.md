@@ -34,10 +34,14 @@ R package d'authentification pour applications Shiny (bslib / Bootstrap 5). Remp
 
 ## Réalités du code (peuvent diverger des docs)
 
-- **Pas de dossier `tests/`** en réalité — `plan.md` prétend « 111 tests » mais `tests/testthat/` n'existe pas. Ne pas présumer qu'une suite de tests est exécutable.
+- **Suite de tests présente et exécutable** : `tests/testthat/` existe et `test()` passe
+  (166 tests verts, dont `service_permissions`, `model_session`, `service_auth`, etc.).
+  Les anciennes notes de `plan.md` (« 111 tests », « pas de dossier tests ») étaient
+  périmées — la réalité a dépassé la doc. Ne pas supposer que les tests sont absents.
 - **`DESCRIPTION` est au défaut roxygen** (titre et auteur placeholder). À corriger, mais ne pas s'y fier pour comprendre le package.
 - **Préfixe de nommage incohérent** : la plupart des fonctions exportées utilisent `protegR2_*` (R majuscule), mais les helpers UI utilisent `protegr2_*` (minuscule) : `protegr2_badge_button`, `protegr2_dropdown_panel`, `protegr2_layout_controls`, `protegr2_lang_dropdown`, `protegr2_update_badge`. Ne pas « harmoniser » sans en discuter — le plan prévoit une normalisation séparée.
 - Les fonctions internes sont marquées `#' @noRd` (pas dans `NAMESPACE`) ; `NAMESPACE` est généré par roxygen — ne pas l'éditer à la main.
+- **Fichiers générés — ne jamais y toucher ni lancer leur générateur** : les fichiers `man/*.Rd`, `NAMESPACE` sont produits par `roxygen2::document()`, et `check()`/`test()` sont réservés à l'utilisateur. L'IA ne doit **jamais** appeler `document()`, `check()` (ni éditer `man/` ou `NAMESPACE` à la main) — toute incohérence y sera de toute façon écrasée par un `document()` que **l'utilisateur lance lui-même**. L'IA se limite à corriger le code source R et les `.md` de conventions.
 
 ## Commandes de développement
 
